@@ -546,6 +546,37 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (webView != null && event != null) {
+            int keyCode = event.getKeyCode();
+            boolean isChUp = (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_PAGE_UP);
+            boolean isChDown = (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN || keyCode == KeyEvent.KEYCODE_PAGE_DOWN);
+            if (isChUp || isChDown) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    String fn = isChUp
+                        ? "if(window.onAndroidChannelUp) window.onAndroidChannelUp();"
+                        : "if(window.onAndroidChannelDown) window.onAndroidChannelDown();";
+                    webView.evaluateJavascript(fn, null);
+                }
+                return true;
+            }
+            int digit = -1;
+            if (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9) {
+                digit = keyCode - KeyEvent.KEYCODE_0;
+            } else if (keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9) {
+                digit = keyCode - KeyEvent.KEYCODE_NUMPAD_0;
+            }
+            if (digit >= 0) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    webView.evaluateJavascript("if(window.onAndroidDigit) window.onAndroidDigit('" + digit + "');", null);
+                }
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (webView == null) return super.onKeyDown(keyCode, event);
 

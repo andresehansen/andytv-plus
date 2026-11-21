@@ -46,9 +46,16 @@ window.DEFAULT_CHANNELS = [
     "currentSourceIndex": 0,
     "sources": [
       {
-        "label": "Telefe Oficial 1080p (Señal Verificada)",
+        "label": "Telefe Oficial 1080p (ExoPlayer Nativo)",
         "type": "telefe-token",
-        "streamId": "6a024684fd4ca6a938f3a118"
+        "streamId": "6a024684fd4ca6a938f3a118",
+        "preferNativeAndroid": true
+      },
+      {
+        "label": "Telefe Oficial 1080p (Respaldo Proxy)",
+        "type": "telefe-token",
+        "streamId": "6a024684fd4ca6a938f3a118",
+        "preferNativeAndroid": false
       }
     ],
     "tokenApiUrl": "https://57j4mtvcjjf7siqnnvkixb5d3i0uvjei.lambda-url.us-east-1.on.aws/?stream_id=6a024684fd4ca6a938f3a118",
@@ -99,7 +106,18 @@ window.DEFAULT_CHANNELS = [
         "label": "VodGC Directo 1080p (eltrecetv.com.ar)",
         "type": "hls",
         "url": "https://livetrx01.vodgc.net/eltrecetv/index.m3u8",
-        "useProxy": false
+        "useProxy": false,
+        "preferNativeAndroid": true,
+        "headers": {
+          "Referer": "https://vodgc.net/"
+        }
+      },
+      {
+        "label": "VodGC 1080p (Respaldo Proxy)",
+        "type": "hls",
+        "url": "https://livetrx01.vodgc.net/eltrecetv/index.m3u8",
+        "useProxy": true,
+        "preferNativeAndroid": false
       },
       {
         "label": "Reproductor Web Oficial El Trece",
@@ -109,6 +127,7 @@ window.DEFAULT_CHANNELS = [
     ],
     "hlsUrl": "https://livetrx01.vodgc.net/eltrecetv/index.m3u8",
     "useProxy": false,
+    "pinSources": true,
     "logoSvg": "\n          <svg viewBox=\"0 0 100 100\">\n            <circle cx=\"50\" cy=\"50\" r=\"42\" fill=\"#581c87\"/>\n            <circle cx=\"50\" cy=\"50\" r=\"28\" fill=\"#ea580c\"/>\n            <circle cx=\"50\" cy=\"50\" r=\"15\" fill=\"#facc15\"/>\n            <text x=\"50\" y=\"88\" font-family=\"sans-serif\" font-weight=\"800\" font-size=\"13\" fill=\"#ffffff\" text-anchor=\"middle\">el trece</text>\n          </svg>\n        "
   },
   {
@@ -122,16 +141,20 @@ window.DEFAULT_CHANNELS = [
     "currentSourceIndex": 0,
     "sources": [
       {
+        "label": "El Nueve Live Dinámico (YouTube Oficial)",
+        "type": "embed",
+        "url": "https://www.youtube.com/embed/live_stream?channel=UCAF5Oz8F55d_3SyH0jO3jeg&autoplay=1"
+      },
+      {
+        "label": "El Nueve VIVO Dinámico (YouTube)",
+        "type": "embed",
+        "url": "https://www.youtube.com/embed/live_stream?channel=UC6Qf8b2jcHHilkcr2wpQ9jA&autoplay=1"
+      },
+      {
         "label": "Web Oficial El Nueve (elnueve.com.ar/en-vivo)",
         "type": "youtube-live",
         "ytVideoId": "yGLVhAklLyM",
         "ytLivePageUrl": "https://www.youtube.com/@elnueve/live"
-      },
-      {
-        "label": "El Nueve Canal Oficial (YouTube)",
-        "type": "youtube-live",
-        "ytVideoId": "yGLVhAklLyM",
-        "ytLivePageUrl": "https://www.youtube.com/elnueve/live"
       }
     ],
     "ytVideoId": "yGLVhAklLyM",
@@ -149,13 +172,6 @@ window.DEFAULT_CHANNELS = [
     "currentSourceIndex": 0,
     "sources": [
       {
-        "label": "Señal Directa 720p (Audio Nativo)",
-        "type": "hls",
-        "url": "https://prepublish.f.qaotic.net/a07/americahls-100056/playlist_720p.m3u8",
-        "useProxy": false,
-        "preferNativeAndroid": true
-      },
-      {
         "label": "Web Oficial América TV (Google DAI HD)",
         "type": "hls",
         "url": "https://dai.google.com/linear/hls/event/OY2i_lL4SMyXE5Zaj4ULEg/master.m3u8",
@@ -171,14 +187,9 @@ window.DEFAULT_CHANNELS = [
         "url": "https://dai.google.com/linear/hls/event/OY2i_lL4SMyXE5Zaj4ULEg/master.m3u8",
         "useProxy": true,
         "preferNativeAndroid": false
-      },
-      {
-        "label": "Reproductor Web Oficial América TV",
-        "type": "embed",
-        "url": "https://vmf.edge-apps.net/embed/live.php?streamname=americahls-100056&autoplay=true"
       }
     ],
-    "hlsUrl": "https://prepublish.f.qaotic.net/a07/americahls-100056/playlist_720p.m3u8",
+    "hlsUrl": "https://dai.google.com/linear/hls/event/OY2i_lL4SMyXE5Zaj4ULEg/master.m3u8",
     "useProxy": false,
     "pinSources": true,
     "logoSvg": "\n          <svg viewBox=\"0 0 100 100\">\n            <rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#0284c7\"/>\n            <polygon points=\"50,18 82,80 18,80\" fill=\"#ea580c\"/>\n            <circle cx=\"50\" cy=\"54\" r=\"16\" fill=\"#facc15\"/>\n            <text x=\"50\" y=\"93\" font-family=\"sans-serif\" font-weight=\"900\" font-size=\"12\" fill=\"#ffffff\" text-anchor=\"middle\">AMÉRICA</text>\n          </svg>\n        "
@@ -190,15 +201,9 @@ window.DEFAULT_CHANNELS = [
     "name": "A24",
     "subtitle": "América 24",
     "themeClass": "card-a24",
-    "type": "youtube-live",
+    "type": "hls",
     "currentSourceIndex": 0,
     "sources": [
-      {
-        "label": "YouTube Live Oficial (a24.com/vivo)",
-        "type": "youtube-live",
-        "ytVideoId": "ArKbAx1K-2U",
-        "ytLivePageUrl": "https://www.youtube.com/@A24com/live"
-      },
       {
         "label": "Web Oficial A24 (HLS 720p)",
         "type": "hls",
@@ -210,6 +215,12 @@ window.DEFAULT_CHANNELS = [
         }
       },
       {
+        "label": "YouTube Live Oficial (a24.com/vivo)",
+        "type": "youtube-live",
+        "ytVideoId": "ArKbAx1K-2U",
+        "ytLivePageUrl": "https://www.youtube.com/@A24com/live"
+      },
+      {
         "label": "Reproductor Web Oficial A24",
         "type": "embed",
         "url": "https://vmf.edge-apps.net/embed/live.php?streamname=a24-100056&autoplay=true"
@@ -219,6 +230,7 @@ window.DEFAULT_CHANNELS = [
     "ytVideoId": "ArKbAx1K-2U",
     "ytLivePageUrl": "https://www.youtube.com/@A24com/live",
     "useProxy": false,
+    "pinSources": true,
     "logoSvg": "\n          <svg viewBox=\"0 0 100 100\">\n            <rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#1e3a8a\"/>\n            <path d=\"M15 80 L35 24 L52 24 L70 80 L52 80 L47 62 L32 62 L27 80 Z\" fill=\"#dc2626\"/>\n            <text x=\"73\" y=\"74\" font-family=\"sans-serif\" font-weight=\"900\" font-size=\"34\" fill=\"#ffffff\" text-anchor=\"middle\">24</text>\n          </svg>\n        "
   },
   {
@@ -234,7 +246,7 @@ window.DEFAULT_CHANNELS = [
       {
         "label": "YouTube Live Oficial (canal7.com.ar)",
         "type": "youtube-live",
-        "ytVideoId": "4snv3lXhzOw",
+        "ytVideoId": "rtRSTIpO2oA",
         "ytLivePageUrl": "https://www.youtube.com/channel/UCs231K71Bnu5295_x0MB5Pg/live"
       },
       {
@@ -261,7 +273,7 @@ window.DEFAULT_CHANNELS = [
       }
     ],
     "hlsUrl": "https://g5.mc-hor.transport.edge-access.net/b16/ngrp:c7_vivo01_dai_source-20001_all/playlist.m3u8",
-    "ytVideoId": "4snv3lXhzOw",
+    "ytVideoId": "rtRSTIpO2oA",
     "ytLivePageUrl": "https://www.youtube.com/channel/UCs231K71Bnu5295_x0MB5Pg/live",
     "useProxy": false,
     "logoSvg": "\n          <svg viewBox=\"0 0 100 100\">\n            <rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#0369a1\"/>\n            <rect x=\"0\" y=\"35\" width=\"100\" height=\"30\" fill=\"#ffffff\"/>\n            <circle cx=\"50\" cy=\"50\" r=\"11\" fill=\"#f59e0b\"/>\n            <text x=\"50\" y=\"88\" font-family=\"sans-serif\" font-weight=\"800\" font-size=\"12\" fill=\"#ffffff\" text-anchor=\"middle\">TV PÚBLICA</text>\n          </svg>\n        "
@@ -348,11 +360,11 @@ window.DEFAULT_CHANNELS = [
       {
         "label": "YouTube Canal 26 En Vivo",
         "type": "youtube-live",
-        "ytVideoId": "iaooxPL8G_I",
+        "ytVideoId": "INm2HHNL6YQ",
         "ytLivePageUrl": "https://www.youtube.com/@canal26/live"
       }
     ],
-    "ytVideoId": "iaooxPL8G_I",
+    "ytVideoId": "INm2HHNL6YQ",
     "ytLivePageUrl": "https://www.youtube.com/@canal26/live",
     "logoSvg": "<svg viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#dc2626\"/><text x=\"50\" y=\"66\" font-family=\"sans-serif\" font-weight=\"900\" font-size=\"44\" fill=\"#ffffff\" text-anchor=\"middle\">26</text></svg>",
     "hlsUrl": "https://stream-gtlc.telecentro.net.ar/hls/canal26hls/main.m3u8",

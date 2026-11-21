@@ -162,8 +162,90 @@
     return `${hh}:${mm}`;
   }
 
+  let LIVE_EPG_CHANNELS = null;
+  let liveEpgPromise = null;
+
+  function pad2(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  function msToTimeStr(ms) {
+    const d = new Date(ms);
+    return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  }
+
+  function normalizeEpgChannelId(channelId) {
+    if (!channelId) return "";
+    const id = String(channelId).toLowerCase().replace(/[^a-z0-9]/g, "");
+    const aliases = {
+      espn1: "espn",
+      espnsur: "espn",
+      foxsports1: "foxsports",
+      foxsportsar: "foxsports",
+      tyc: "tycsports",
+      tnt: "tntsports",
+      canal13: "eltrece",
+      canal9: "elnueve",
+      canal7: "tvpublica",
+      lanacion: "lnmas",
+      cronicatv: "cronica",
+      america: "americatv"
+    };
+    return aliases[id] || id;
+  }
+
+  function loadLiveEpg() {
+    if (liveEpgPromise) return liveEpgPromise;
+    if (typeof fetch !== "function") return Promise.resolve(false);
+    liveEpgPromise = fetch("./epg-live.json?t=" + Math.floor(Date.now() / 300000), { cache: "no-store" })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) {
+        if (data && data.channels) {
+          LIVE_EPG_CHANNELS = data.channels;
+          return true;
+        }
+        return false;
+      })
+      .catch(function () { return false; });
+    return liveEpgPromise;
+  }
+
+  // Iniciar carga en segundo plano apenas se carga el script
+  loadLiveEpg();
+
   function getChannelEpg(channelId, customDate) {
     const now = customDate || new Date();
+    const nowMs = now.getTime();
+
+    // 1. Priorizar guía real actualizada (epg-live.json)
+    if (LIVE_EPG_CHANNELS) {
+      const normId = normalizeEpgChannelId(channelId);
+      const liveList = LIVE_EPG_CHANNELS[channelId] || LIVE_EPG_CHANNELS[normId];
+      if (Array.isArray(liveList) && liveList.length > 0) {
+        for (let i = 0; i < liveList.length; i++) {
+          const item = liveList[i];
+          if (nowMs >= item.s && nowMs < item.e) {
+            const total = Math.max(1, item.e - item.s);
+            const progressPercent = Math.min(100, Math.max(0, Math.round(((nowMs - item.s) / total) * 100)));
+            const nextItem = liveList[i + 1];
+            return {
+              now: {
+                title: item.t,
+                start: msToTimeStr(item.s),
+                end: msToTimeStr(item.e),
+                progress: progressPercent
+              },
+              next: nextItem
+                ? { title: nextItem.t, start: msToTimeStr(nextItem.s), end: msToTimeStr(nextItem.e) }
+                : { title: "Programación Regular", start: "", end: "" },
+              isLive: true
+            };
+          }
+        }
+      }
+    }
+
+    // 2. Respaldo estático offline
     // Hora decimal local: ej 14:45 -> 14.75
     const currentDec = now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600;
 
@@ -224,6 +306,7 @@
   }
 
   root.AndyEpg = {
-    getChannelEpg: getChannelEpg
+    getChannelEpg: getChannelEpg,
+    loadLiveEpg: loadLiveEpg
   };
 })();

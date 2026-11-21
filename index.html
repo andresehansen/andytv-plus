@@ -827,6 +827,12 @@
     </div>
   </section>
 
+  <!-- OSD NUMÉRICO DE CONTROL REMOTO (SINTONÍA DIRECTA 0-9) -->
+  <div id="channel-num-osd" style="display: none; position: fixed; top: 36px; right: 44px; z-index: 9999; background: rgba(15, 23, 42, 0.94); border: 3px solid #38bdf8; border-radius: 18px; padding: 16px 28px; text-align: right; box-shadow: 0 12px 36px rgba(0,0,0,0.85); pointer-events: none; min-width: 170px;">
+    <div id="channel-num-digits" style="font-size: 3.4rem; font-weight: 900; letter-spacing: 6px; color: #ffffff; line-height: 1; font-variant-numeric: tabular-nums;">--</div>
+    <div id="channel-num-preview" style="font-size: 1rem; font-weight: 700; color: #38bdf8; margin-top: 6px;"></div>
+  </div>
+
   <!-- MODAL: CONFIGURAR SECRET GIST (BYOL) -->
   <div class="modal-backdrop" id="modal-gist-config">
     <div class="modal-card">
@@ -1299,19 +1305,41 @@
       document.getElementById("osd-channel-name").textContent = channel.name;
 
       // Actualizar EPG en OSD
-      if (window.AndyEpg && typeof window.AndyEpg.getChannelEpg === "function") {
-        const epg = window.AndyEpg.getChannelEpg(channel.id);
-        if (epg && epg.now) {
-          document.getElementById("osd-prog-title").textContent = epg.now.title;
-          document.getElementById("osd-prog-time").textContent = `${epg.now.start} - ${epg.now.end}`;
-          document.getElementById("osd-prog-next").textContent = `A continuación: ${epg.next.title} (${epg.next.start})`;
-        }
-      }
+      updatePlayerEpgOsd(channel);
 
       updateActiveButtonInBar();
       updateFavButtonState();
       resetOverlayTimer();
       playCurrentChannelSource();
+    }
+
+    function updatePlayerEpgOsd(channel) {
+      if (!channel || !window.AndyEpg || typeof window.AndyEpg.getChannelEpg !== "function") return;
+      const epg = window.AndyEpg.getChannelEpg(channel.id);
+      if (epg && epg.now) {
+        document.getElementById("osd-prog-title").textContent = epg.now.title;
+        document.getElementById("osd-prog-time").textContent = `${epg.now.start}${epg.now.end ? " - " + epg.now.end : ""}`;
+        const progBar = document.getElementById("osd-prog-progress");
+        if (progBar && typeof epg.now.progress === "number") progBar.style.width = `${epg.now.progress}%`;
+        const nextSuffix = epg.next && epg.next.start ? ` (${epg.next.start})` : "";
+        document.getElementById("osd-prog-next").textContent = `A continuación: ${epg.next.title}${nextSuffix}`;
+      }
+    }
+
+    async function fetchTelefeToken(tokenApiUrl) {
+      const target = tokenApiUrl || "https://57j4mtvcjjf7siqnnvkixb5d3i0uvjei.lambda-url.us-east-1.on.aws/?stream_id=6a024684fd4ca6a938f3a118";
+      // Usar Worker proxy primero porque la Lambda de Telefe solo habilita CORS para mitelefe.com
+      const urls = [getProxiedUrl(target), target];
+      for (const u of urls) {
+        try {
+          const r = await fetch(u, { cache: "no-store" });
+          if (r.ok) {
+            const data = await r.json();
+            if (data && data.access_token) return data;
+          }
+        } catch (e) {}
+      }
+      return null;
     }
 
     function normalizeEmbedUrl(rawUrl) {
@@ -1331,9 +1359,9 @@
 
       const sourceType = source.tipo || source.type || "hls";
       const isEmbedOrBridge = (sourceType === "web_hls" || sourceType === "web_bridge" || sourceType === "embed");
-      const fallbackMs = isEmbedOrBridge ? 9500 : 4500;
+      const fallbackMs = isEmbedOrBridge ? 11000 : 9500;
 
-      // Configurar temporizador de Auto-Fallback (9.5s para reproductores web y 4.5s para HLS directo)
+      // Configurar temporizador de Auto-Fallback (11s para embeds y 9.5s para HLS directo/ExoPlayer)
       autoFallbackTimer = setTimeout(() => {
         console.warn(`[Auto-Fallback] Timeout en señal de ${channel.name}, saltando a siguiente fuente...`);
         switchChannelSourceAuto();
@@ -1360,20 +1388,27 @@
           window.AndroidBridge.resolveAndPlayWebHls(normalizeEmbedUrl(source.url), source.referer || "", sourceType);
           return;
         } else if (sourceType === "telefe-token") {
-          // Telefe token API -> reproducir nativo en ExoPlayer con fondo transparente
-          setNativeExoTransparent(true);
-          video.style.display = "none";
-          iframe.style.display = "none";
-          fetch(channel.tokenApiUrl || "https://57j4mtvcjjf7siqnnvkixb5d3i0uvjei.lambda-url.us-east-1.on.aws/?stream_id=6a024684fd4ca6a938f3a118")
-            .then(r => r.json())
-            .then(data => {
-              if (data && data.access_token) {
-                const m3u8Url = `https://mdstrm.com/live-stream-playlist/6a024684fd4ca6a938f3a118.m3u8?access_token=${data.access_token}`;
-                window.AndroidBridge.playNativeHlsWithHeaders(m3u8Url, JSON.stringify({ "Referer": "https://mitelefe.com/", "Origin": "https://mitelefe.com" }));
+          const useProxyFallback = (source.preferNativeAndroid === false);
+          fetchTelefeToken(channel.tokenApiUrl).then(data => {
+            if (data && data.access_token) {
+              const streamId = source.streamId || channel.streamId || "6a024684fd4ca6a938f3a118";
+              const m3u8Url = `https://mdstrm.com/live-stream-playlist/${streamId}.m3u8?access_token=${data.access_token}`;
+              if (useProxyFallback) {
+                if (window.AndroidBridge.stopNativeHls) window.AndroidBridge.stopNativeHls();
+                setNativeExoTransparent(false);
+                iframe.style.display = "none";
+                video.style.display = "block";
+                startHlsStreamWeb(m3u8Url, true);
               } else {
-                switchChannelSourceAuto();
+                setNativeExoTransparent(true);
+                video.style.display = "none";
+                iframe.style.display = "none";
+                window.AndroidBridge.playNativeHlsWithHeaders(m3u8Url, JSON.stringify({ "Referer": "https://mitelefe.com/", "Origin": "https://mitelefe.com" }));
               }
-            }).catch(() => switchChannelSourceAuto());
+            } else {
+              switchChannelSourceAuto();
+            }
+          }).catch(() => switchChannelSourceAuto());
           return;
         } else if (sourceType === "youtube-live") {
           if (window.AndroidBridge.stopNativeHls) window.AndroidBridge.stopNativeHls();
@@ -1385,7 +1420,7 @@
           clearTimeout(autoFallbackTimer);
           return;
         } else if (sourceType === "embed") {
-          // Reproductor web oficial embebido (ej. respaldo de América TV)
+          // Reproductor web oficial embebido
           if (window.AndroidBridge.stopNativeHls) window.AndroidBridge.stopNativeHls();
           setNativeExoTransparent(false);
           video.style.display = "none";
@@ -1406,7 +1441,7 @@
           startHlsStreamWeb(source.url, true);
           return;
         } else {
-          // HLS directo para ExoPlayer (inyecta headers como Referer para América TV)
+          // HLS directo para ExoPlayer (inyecta headers como Referer para América TV / El Trece / A24)
           setNativeExoTransparent(true);
           video.style.display = "none";
           iframe.style.display = "none";
@@ -1420,16 +1455,15 @@
       if (sourceType === "telefe-token") {
         iframe.style.display = "none";
         video.style.display = "block";
-        fetch(channel.tokenApiUrl || "https://57j4mtvcjjf7siqnnvkixb5d3i0uvjei.lambda-url.us-east-1.on.aws/?stream_id=6a024684fd4ca6a938f3a118")
-          .then(r => r.json())
-          .then(data => {
-            if (data && data.access_token) {
-              const m3u8Url = `https://mdstrm.com/live-stream-playlist/6a024684fd4ca6a938f3a118.m3u8?access_token=${data.access_token}`;
-              startHlsStreamWeb(m3u8Url, true);
-            } else {
-              switchChannelSourceAuto();
-            }
-          }).catch(() => switchChannelSourceAuto());
+        fetchTelefeToken(channel.tokenApiUrl).then(data => {
+          if (data && data.access_token) {
+            const streamId = source.streamId || channel.streamId || "6a024684fd4ca6a938f3a118";
+            const m3u8Url = `https://mdstrm.com/live-stream-playlist/${streamId}.m3u8?access_token=${data.access_token}`;
+            startHlsStreamWeb(m3u8Url, true);
+          } else {
+            switchChannelSourceAuto();
+          }
+        }).catch(() => switchChannelSourceAuto());
       } else if (sourceType === "web_hls" || sourceType === "web_bridge" || sourceType === "embed") {
         const targetEmbed = sourceType === "embed" ? source.url : normalizeEmbedUrl(source.url);
         const loadIframeFallback = () => {
@@ -1641,8 +1675,58 @@
     });
 
     /* ==========================================================================
-       CONTROL REMOTO Y TECLADO TV (D-PAD + CH+/- + BACK)
+       CONTROL REMOTO Y TECLADO TV (D-PAD + CH+/- + NUMÉRICO 0-9 + BACK)
        ========================================================================== */
+
+    let numericBuffer = "";
+    let numericTimer = null;
+    const numOsd = document.getElementById("channel-num-osd");
+    const numDigitsEl = document.getElementById("channel-num-digits");
+    const numPreviewEl = document.getElementById("channel-num-preview");
+
+    function clearNumericOsd() {
+      clearTimeout(numericTimer);
+      numericTimer = null;
+      numericBuffer = "";
+      if (numOsd) numOsd.style.display = "none";
+    }
+
+    function commitNumericChannel() {
+      if (!numericBuffer) return;
+      const targetNum = parseInt(numericBuffer, 10);
+      const foundIdx = MERGED_CHANNELS.findIndex(c => Number(c.number) === targetNum);
+      if (foundIdx >= 0) {
+        clearNumericOsd();
+        openChannel(foundIdx);
+      } else {
+        if (numPreviewEl) numPreviewEl.textContent = `Canal ${targetNum} no encontrado`;
+        clearTimeout(numericTimer);
+        numericTimer = setTimeout(clearNumericOsd, 1000);
+        numericBuffer = "";
+      }
+    }
+
+    function handleDigitInput(digit) {
+      if (!/^[0-9]$/.test(String(digit))) return;
+      const maxDigits = MERGED_CHANNELS.length >= 100 ? 3 : 2;
+      if (numericBuffer.length >= maxDigits) numericBuffer = "";
+      numericBuffer += String(digit);
+
+      const targetNum = parseInt(numericBuffer, 10);
+      const match = MERGED_CHANNELS.find(c => Number(c.number) === targetNum);
+      const canHaveMoreDigits = MERGED_CHANNELS.some(c => String(c.number).startsWith(numericBuffer) && String(c.number).length > numericBuffer.length);
+
+      if (numOsd && numDigitsEl && numPreviewEl) {
+        numDigitsEl.textContent = canHaveMoreDigits ? `${numericBuffer}_` : numericBuffer;
+        numPreviewEl.textContent = match ? `${match.number} · ${match.name}` : (canHaveMoreDigits ? "Esperando 2ª cifra..." : "Sin coincidencia");
+        numOsd.style.display = "block";
+      }
+
+      clearTimeout(numericTimer);
+      // Si ya no existe ningún canal más largo con ese prefijo (ej. apretó 5 y solo hay 14 canales), sintoniza más rápido (700ms); si puede ser de 2 cifras (ej. 1 -> 10..14), espera 1600ms
+      const waitMs = canHaveMoreDigits ? 1600 : 700;
+      numericTimer = setTimeout(commitNumericChannel, waitMs);
+    }
 
     function changeChannelRelative(delta) {
       if (!MERGED_CHANNELS || MERGED_CHANNELS.length === 0) return;
@@ -1684,6 +1768,25 @@
       }
 
       if (isModalOpen) return;
+
+      // Teclas numéricas (0-9 y Numpad 0-9) para sintonía directa por número de canal
+      let pressedDigit = null;
+      if (e.key >= "0" && e.key <= "9") pressedDigit = e.key;
+      else if (e.keyCode >= 48 && e.keyCode <= 57) pressedDigit = String(e.keyCode - 48);
+      else if (e.keyCode >= 96 && e.keyCode <= 105) pressedDigit = String(e.keyCode - 96);
+
+      if (pressedDigit !== null) {
+        e.preventDefault();
+        handleDigitInput(pressedDigit);
+        return;
+      }
+
+      // Si hay un número marcado en el OSD, Enter/OK sintoniza inmediatamente
+      if (numericBuffer && (e.key === "Enter" || e.keyCode === 13)) {
+        e.preventDefault();
+        commitNumericChannel();
+        return;
+      }
 
       // Teclas físicas CH+ / CH- / PageUp / PageDown (funcionan siempre en el reproductor)
       if (isPlayerOpen) {
@@ -1829,6 +1932,17 @@
     });
 
     // Callbacks nativos de MainActivity.java para botones físicos del control remoto Android TV
+    window.onAndroidDigit = function(digit) {
+      if (modalGist && modalGist.style.display === "flex") {
+        if (inputGist) {
+          inputGist.value = (inputGist.value || "") + String(digit);
+          inputGist.focus();
+        }
+        return;
+      }
+      handleDigitInput(digit);
+    };
+
     window.onAndroidChannelUp = function() {
       changeChannelRelative(1);
     };
@@ -1853,8 +1967,18 @@
       return false;
     };
 
-    // Iniciar carga
+    // Iniciar carga y refrescar EPG real apenas termine de bajar epg-live.json
     loadAllChannels();
+    if (window.AndyEpg && typeof window.AndyEpg.loadLiveEpg === "function") {
+      window.AndyEpg.loadLiveEpg().then(ok => {
+        if (ok) {
+          renderChannelsGrid();
+          if (viewPlayer && viewPlayer.style.display === "flex" && MERGED_CHANNELS[currentIndex]) {
+            updatePlayerEpgOsd(MERGED_CHANNELS[currentIndex]);
+          }
+        }
+      });
+    }
   </script>
 </body>
 </html>

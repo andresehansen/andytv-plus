@@ -1,5 +1,5 @@
 /* AndyTV Plus - Service Worker PWA */
-const CACHE_NAME = 'andytv-plus-v2';
+const CACHE_NAME = 'andytv-plus-v3';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const ASSETS_TO_CACHE = [
   './hls.min.js',
   './channels.js',
   './epg.js',
+  './epg-live.json',
   './channels.json'
 ];
 
