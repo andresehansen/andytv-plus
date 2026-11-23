@@ -115,7 +115,7 @@ public class MainActivity extends Activity {
             exoPlayerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
             exoPlayerView.setVisibility(View.GONE);
 
-            initExoPlayer(null);
+            ensureExoPlayer(null);
 
             // Crear el WebView principal encima del PlayerView
             webView = new WebView(this);
