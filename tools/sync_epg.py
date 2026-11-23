@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Descarga la guía EPG real de Argentina (iptv-epg.org XMLTV) y genera epg-live.json
-con los programas de hoy y mañana para los canales de AndyTV Plus.
+Descarga la guía EPG real de Argentina (open-epg.com XMLTV) y genera epg-live.json
+con los programas reales de hoy y mañana para los canales de AndyTV Plus.
 """
 import gzip
 import json
@@ -11,36 +11,51 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
-EPG_URL = "https://iptv-epg.org/files/epg-ar.xml.gz"
+EPG_URLS = [
+    "https://www.open-epg.com/files/argentina1.xml.gz",
+    "https://www.open-epg.com/files/argentina2.xml.gz",
+]
 
-# Mapeo: ID en XMLTV -> ID interno en AndyTV Plus (puede incluir canales extra por nombre/id)
+# Mapeo case-insensitive: ID en XMLTV (lowercase) -> ID interno en AndyTV Plus
 XMLTV_TO_CHANNEL_ID = {
-    "TN.ar": "tn",
-    "Telefe.ar": "telefe",
-    "C5N.ar": "c5n",
-    "ELTrece.ar": "eltrece",
-    "ELNueve.ar": "elnueve",
-    "AmericaTV.ar": "americatv",
-    "A24.ar": "a24",
-    "TVPublica.ar": "tvpublica",
-    "TelevisionPublica.ar": "tvpublica",
-    "LN+.ar": "lnmas",
-    "CronicaTV.ar": "cronica",
-    "CanalRural.ar": "canalrural",
-    "Canal26.ar": "canal26",
-    "Quiero.ar": "quieromusica",
+    "tn.ar": "tn",
+    "telefe.ar": "telefe",
+    "c5n.ar": "c5n",
+    "el trece.ar": "eltrece",
+    "eltrece.ar": "eltrece",
+    "el nueve.ar": "elnueve",
+    "elnueve.ar": "elnueve",
+    "america tv.ar": "americatv",
+    "america 2.ar": "americatv",
+    "americatv.ar": "americatv",
+    "a24.ar": "a24",
+    "america 24.ar": "a24",
+    "tv publica.ar": "tvpublica",
+    "television publica.ar": "tvpublica",
+    "la nacion+.ar": "lnmas",
+    "ln+.ar": "lnmas",
+    "cronica tv.ar": "cronica",
+    "cronica.ar": "cronica",
+    "canal rural.ar": "canalrural",
+    "canal 26.ar": "canal26",
+    "canal26.ar": "canal26",
+    "quiero.ar": "quieromusica",
     # Canales deportivos (por si el usuario carga su propia lista extra BYOL)
-    "ESPN.ar": "espn",
-    "ESPN2.ar": "espn2",
-    "ESPN3.ar": "espn3",
-    "ESPN4.ar": "espn4",
-    "ESPNPremium.ar": "espnpremium",
-    "FOXSportsConoSur.ar": "foxsports",
-    "FOXSports2.ar": "foxsports2",
-    "FOXSports3.ar": "foxsports3",
-    "TyCSports.ar": "tycsports",
-    "TNTSports.ar": "tntsports",
+    "espn.ar": "espn",
+    "espn 2.ar": "espn2",
+    "espn 3.ar": "espn3",
+    "espn 4.ar": "espn4",
+    "espn premium.ar": "espnpremium",
+    "fox sports argentina.ar": "foxsports",
+    "fox sports cono sur.ar": "foxsports",
+    "fox sports 2.ar": "foxsports2",
+    "fox sports 3.ar": "foxsports3",
+    "tyc sports.ar": "tycsports",
+    "tnt sports premium.ar": "tntsports",
+    "tnt sports.ar": "tntsports",
 }
+
+INVALID_TITLES = {"", "no data", "no information", "sin datos", "sin información", "sin informacion", "n/a"}
 
 
 def parse_xmltv_time(raw: str) -> int | None:
@@ -64,39 +79,50 @@ def parse_xmltv_time(raw: str) -> int | None:
 
 def main() -> int:
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    req = urllib.request.Request(EPG_URL, headers={"User-Agent": "AndyTV-EPG-Sync/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            raw_bytes = resp.read()
-        xml_bytes = gzip.decompress(raw_bytes)
-    except Exception as exc:
-        print(f"Error descargando EPG: {exc}", file=sys.stderr)
-        return 1
-
-    xml_root = ET.fromstring(xml_bytes)
     now_utc = datetime.now(timezone.utc)
     min_ms = int((now_utc - timedelta(hours=3)).timestamp() * 1000)
     max_ms = int((now_utc + timedelta(hours=48)).timestamp() * 1000)
 
     channels_data: dict[str, list[dict]] = {}
-    for prog in xml_root.findall("programme"):
-        xml_ch = prog.attrib.get("channel", "")
-        local_id = XMLTV_TO_CHANNEL_ID.get(xml_ch)
-        if not local_id:
+    used_source = ""
+
+    for epg_url in EPG_URLS:
+        try:
+            req = urllib.request.Request(epg_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                raw_bytes = resp.read()
+            xml_bytes = gzip.decompress(raw_bytes)
+            xml_root = ET.fromstring(xml_bytes)
+        except Exception as exc:
+            print(f"Aviso: fallo descargando {epg_url}: {exc}", file=sys.stderr)
             continue
-        start_ms = parse_xmltv_time(prog.attrib.get("start", ""))
-        stop_ms = parse_xmltv_time(prog.attrib.get("stop", ""))
-        if not start_ms or not stop_ms or stop_ms < min_ms or start_ms > max_ms:
-            continue
-        title_el = prog.find("title")
-        title = (title_el.text or "").strip() if title_el is not None else ""
-        if not title:
-            continue
-        channels_data.setdefault(local_id, []).append({
-            "s": start_ms,
-            "e": stop_ms,
-            "t": title,
-        })
+
+        for prog in xml_root.findall("programme"):
+            xml_ch = prog.attrib.get("channel", "").strip().lower()
+            local_id = XMLTV_TO_CHANNEL_ID.get(xml_ch)
+            if not local_id:
+                continue
+            start_ms = parse_xmltv_time(prog.attrib.get("start", ""))
+            stop_ms = parse_xmltv_time(prog.attrib.get("stop", ""))
+            if not start_ms or not stop_ms or stop_ms < min_ms or start_ms > max_ms:
+                continue
+            title_el = prog.find("title")
+            title = (title_el.text or "").strip() if title_el is not None else ""
+            if title.lower() in INVALID_TITLES:
+                continue
+            channels_data.setdefault(local_id, []).append({
+                "s": start_ms,
+                "e": stop_ms,
+                "t": title,
+            })
+
+        if channels_data:
+            used_source = epg_url
+            break
+
+    if not channels_data:
+        print("Error: no se obtuvieron programas reales de ninguna fuente EPG.", file=sys.stderr)
+        return 1
 
     # Ordenar y deduplicar por hora de inicio
     for cid, items in channels_data.items():
@@ -111,7 +137,7 @@ def main() -> int:
 
     payload = {
         "updatedAt": now_utc.isoformat(),
-        "source": "iptv-epg.org (AR)",
+        "source": "open-epg.com (AR)",
         "channels": channels_data,
     }
 
@@ -126,7 +152,7 @@ def main() -> int:
             f.write(serialized)
 
     total_progs = sum(len(v) for v in channels_data.values())
-    print(f"EPG actualizado: {len(channels_data)} canales, {total_progs} programas ({len(serialized)} bytes)")
+    print(f"EPG actualizado ({used_source}): {len(channels_data)} canales, {total_progs} programas ({len(serialized)} bytes)")
     return 0
 
 

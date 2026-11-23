@@ -56,6 +56,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 @OptIn(markerClass = UnstableApi.class)
 public class MainActivity extends Activity {
@@ -273,13 +274,11 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    private void initExoPlayer(Map<String, String> customHeaders) {
-        try {
-            if (exoPlayer != null) {
-                exoPlayer.release();
-                exoPlayer = null;
-            }
+    private DefaultHttpDataSource.Factory httpDataSourceFactory;
+    private final AtomicLong activePlaySeq = new AtomicLong(0);
 
+    private void ensureExoPlayer(Map<String, String> customHeaders) {
+        try {
             String userAgent = DEFAULT_USER_AGENT;
             Map<String, String> requestHeaders = new HashMap<>();
             if (customHeaders != null) {
@@ -296,58 +295,66 @@ public class MainActivity extends Activity {
                 }
             }
 
-            DefaultHttpDataSource.Factory httpDataSourceFactory = new DefaultHttpDataSource.Factory()
-                .setUserAgent(userAgent)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(10000)
-                .setReadTimeoutMs(12000);
+            if (httpDataSourceFactory == null) {
+                httpDataSourceFactory = new DefaultHttpDataSource.Factory()
+                    .setUserAgent(userAgent)
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(8000)
+                    .setReadTimeoutMs(10000);
+            } else {
+                httpDataSourceFactory.setUserAgent(userAgent);
+                // Reemplazar headers del canal anterior para que no queden Referer/Origin viejos
+                httpDataSourceFactory.setDefaultRequestProperties(new HashMap<>());
+            }
 
             if (!requestHeaders.isEmpty()) {
                 httpDataSourceFactory.setDefaultRequestProperties(requestHeaders);
             }
 
-            // Buffer optimizado para zapping rápido en TV sin micro-cortes
-            DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    12000, // Min buffer
-                    35000, // Max buffer
-                    1500,  // Buffer para empezar a reproducir rápido
-                    3000   // Buffer tras re-buffering
-                )
-                .build();
+            // Reutilizar la misma instancia de ExoPlayer para evitar bloqueos de MediaCodec al hacer zapping rápido
+            if (exoPlayer == null) {
+                DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        12000, // Min buffer
+                        35000, // Max buffer
+                        1500,  // Buffer para empezar a reproducir rápido
+                        3000   // Buffer tras re-buffering
+                    )
+                    .build();
 
-            AudioAttributes audioAttributes = new AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .build();
+                AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build();
 
-            exoPlayer = new ExoPlayer.Builder(this)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(this).setDataSourceFactory(httpDataSourceFactory))
-                .setLoadControl(loadControl)
-                .setAudioAttributes(audioAttributes, true)
-                .build();
+                exoPlayer = new ExoPlayer.Builder(this)
+                    .setMediaSourceFactory(new DefaultMediaSourceFactory(this).setDataSourceFactory(httpDataSourceFactory))
+                    .setLoadControl(loadControl)
+                    .setAudioAttributes(audioAttributes, true)
+                    .build();
 
-            exoPlayer.addListener(new Player.Listener() {
-                @Override
-                public void onPlaybackStateChanged(int playbackState) {
-                    if (playbackState == Player.STATE_READY) {
-                        if (webView != null) {
-                            webView.evaluateJavascript("if(window.onNativeVideoPlaying) window.onNativeVideoPlaying();", null);
+                exoPlayer.addListener(new Player.Listener() {
+                    @Override
+                    public void onPlaybackStateChanged(int playbackState) {
+                        if (playbackState == Player.STATE_READY) {
+                            if (webView != null) {
+                                webView.evaluateJavascript("if(window.onNativeVideoPlaying) window.onNativeVideoPlaying();", null);
+                            }
                         }
                     }
-                }
 
-                @Override
-                public void onPlayerError(@NonNull PlaybackException error) {
-                    Log.e(TAG, "ExoPlayer error: " + error.getMessage(), error);
-                    if (webView != null) {
-                        webView.evaluateJavascript("if(window.onNativeVideoError) window.onNativeVideoError();", null);
+                    @Override
+                    public void onPlayerError(@NonNull PlaybackException error) {
+                        Log.e(TAG, "ExoPlayer error: " + error.getMessage(), error);
+                        if (webView != null) {
+                            webView.evaluateJavascript("if(window.onNativeVideoError) window.onNativeVideoError();", null);
+                        }
                     }
-                }
-            });
+                });
 
-            if (exoPlayerView != null) {
-                exoPlayerView.setPlayer(exoPlayer);
+                if (exoPlayerView != null) {
+                    exoPlayerView.setPlayer(exoPlayer);
+                }
             }
         } catch (Throwable t) {
             Log.e(TAG, "Error inicializando ExoPlayer", t);
@@ -355,16 +362,26 @@ public class MainActivity extends Activity {
     }
 
     public void resolveAndPlayWebHls(String url, String referer, String type) {
+        final long mySeq = activePlaySeq.incrementAndGet();
         runOnUiThread(() -> {
-            Toast.makeText(this, "Sintonizando señal deportiva...", Toast.LENGTH_SHORT).show();
+            if (exoPlayer != null) {
+                exoPlayer.stop();
+                exoPlayer.clearMediaItems();
+            }
         });
         DynamicStreamResolver.resolveStreamAsync(url, referer, type, result -> {
             runOnUiThread(() -> {
+                // Si el usuario ya cambió de canal (zapping rápido), descartar este resultado viejo
+                if (mySeq != activePlaySeq.get()) {
+                    Log.d(TAG, "Resultado deportivo obsoleto descartado (seq=" + mySeq + ")");
+                    return;
+                }
                 if (result.success && result.m3u8Url != null) {
                     Log.d(TAG, "Stream deportivo resuelto: " + result.m3u8Url);
-                    playNativeHlsWithHeaders(result.m3u8Url, result.headersJson);
+                    playNativeHlsInternal(result.m3u8Url, result.headersJson, mySeq);
                     if (webView != null) {
-                        webView.evaluateJavascript("if(window.onDynamicStreamSuccess) window.onDynamicStreamSuccess('" + result.m3u8Url + "');", null);
+                        String safeUrl = result.m3u8Url.replace("'", "\\'");
+                        webView.evaluateJavascript("if(window.onDynamicStreamSuccess) window.onDynamicStreamSuccess('" + safeUrl + "');", null);
                     }
                 } else if (result.isFallbackWeb) {
                     Log.d(TAG, "Señal requiere reproductor web de respaldo");
@@ -387,7 +404,13 @@ public class MainActivity extends Activity {
     }
 
     public void playNativeHlsWithHeaders(String url, String headersJson) {
+        final long mySeq = activePlaySeq.incrementAndGet();
+        playNativeHlsInternal(url, headersJson, mySeq);
+    }
+
+    private void playNativeHlsInternal(String url, String headersJson, long mySeq) {
         runOnUiThread(() -> {
+            if (mySeq != activePlaySeq.get()) return;
             try {
                 if (webView != null) {
                     webView.setBackgroundColor(Color.TRANSPARENT);
@@ -405,9 +428,11 @@ public class MainActivity extends Activity {
                     } catch (Throwable ignored) {}
                 }
 
-                initExoPlayer(headersMap);
+                ensureExoPlayer(headersMap);
 
                 if (exoPlayerView != null && exoPlayer != null) {
+                    exoPlayer.stop();
+                    exoPlayer.clearMediaItems();
                     exoPlayerView.setVisibility(View.VISIBLE);
                     MediaItem mediaItem = MediaItem.fromUri(Uri.parse(url));
                     exoPlayer.setMediaItem(mediaItem);
@@ -419,7 +444,7 @@ public class MainActivity extends Activity {
                 }
             } catch (Throwable t) {
                 Log.e(TAG, "Error en playNativeHlsWithHeaders", t);
-                if (webView != null) {
+                if (webView != null && mySeq == activePlaySeq.get()) {
                     webView.evaluateJavascript("if(window.onNativeVideoError) window.onNativeVideoError();", null);
                 }
             }
@@ -427,6 +452,7 @@ public class MainActivity extends Activity {
     }
 
     public void stopNativeHls() {
+        activePlaySeq.incrementAndGet();
         runOnUiThread(() -> {
             try {
                 if (exoPlayer != null) {
