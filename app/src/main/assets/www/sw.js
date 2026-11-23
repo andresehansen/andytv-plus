@@ -1,5 +1,5 @@
 /* AndyTV Plus - Service Worker PWA */
-const CACHE_NAME = 'andytv-plus-v4';
+const CACHE_NAME = 'andytv-plus-v5';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

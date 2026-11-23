@@ -1615,8 +1615,25 @@
 
     btnSwitchSource.addEventListener("click", switchChannelSourceManual);
     btnPlayerBack.addEventListener("click", () => {
+      currentPlayGen++;
       clearTimeout(autoFallbackTimer);
-      if (hlsInstance) hlsInstance.destroy();
+      clearTimeout(zapDebounceTimer);
+      if (hlsInstance) {
+        hlsInstance.destroy();
+        hlsInstance = null;
+      }
+      if (video) {
+        video.pause();
+        video.removeAttribute("src");
+        try { video.load(); } catch (e) {}
+        video.style.display = "none";
+      }
+      if (iframe) {
+        iframe.onload = null;
+        iframe.onerror = null;
+        iframe.src = "about:blank";
+        iframe.style.display = "none";
+      }
       if (isAndroidApp && window.AndroidBridge.stopNativeHls) window.AndroidBridge.stopNativeHls();
       setNativeExoTransparent(false);
       viewPlayer.style.display = "none";
