@@ -17,9 +17,10 @@
       document.write('<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"><\/script>');
     }
   </script>
-  <!-- Guía EPG y Canales base -->
+  <!-- Guía EPG, Canales base y utilidades BYOL -->
   <script src="channels.js"></script>
   <script src="epg.js"></script>
+  <script src="gist-utils.js"></script>
 
   <style>
     * {
@@ -78,23 +79,23 @@
     }
 
     .brand-title h1 {
-      font-size: 1.85rem;
+      font-size: 1.55rem;
       font-weight: 900;
       letter-spacing: -0.5px;
       color: #f8fafc;
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
     }
 
     .badge-plus {
       background: linear-gradient(135deg, #ec4899 0%, #8b5cf6 50%, #3b82f6 100%);
       color: #ffffff;
-      font-size: 0.82rem;
+      font-size: 0.74rem;
       font-weight: 900;
-      padding: 3px 10px;
+      padding: 2px 8px;
       border-radius: 9999px;
-      letter-spacing: 1.5px;
+      letter-spacing: 1.2px;
       text-transform: uppercase;
       box-shadow: 0 0 16px rgba(139, 92, 246, 0.6);
     }
@@ -102,22 +103,23 @@
     .badge-live {
       background: #e11d48;
       color: white;
-      font-size: 0.75rem;
+      font-size: 0.7rem;
       font-weight: 800;
-      padding: 3px 8px;
+      padding: 2px 7px;
       border-radius: 9999px;
-      letter-spacing: 1px;
+      letter-spacing: 0.8px;
       text-transform: uppercase;
     }
 
     .category-pills {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-wrap: nowrap;
       min-width: 0;
       overflow-x: auto;
       scrollbar-width: none;
+      padding: 2px 0;
     }
     .category-pills::-webkit-scrollbar {
       display: none;
@@ -127,9 +129,9 @@
       background: rgba(255, 255, 255, 0.08);
       color: #cbd5e1;
       border: 2px solid rgba(255, 255, 255, 0.2);
-      padding: 6px 14px;
+      padding: 5px 11px;
       border-radius: 999px;
-      font-size: 0.94rem;
+      font-size: 0.86rem;
       font-weight: 800;
       cursor: pointer;
       outline: none;
@@ -156,7 +158,7 @@
     .header-right {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 7px;
       flex-shrink: 0;
     }
 
@@ -164,9 +166,9 @@
       background: rgba(255, 255, 255, 0.08);
       color: #e2e8f0;
       border: 2px solid rgba(255, 255, 255, 0.25);
-      padding: 6px 12px;
-      border-radius: 12px;
-      font-size: 0.9rem;
+      padding: 5px 10px;
+      border-radius: 10px;
+      font-size: 0.84rem;
       font-weight: 800;
       cursor: pointer;
       outline: none;
@@ -174,7 +176,7 @@
       transition: all 0.15s ease;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
     }
 
     .btn-config-action:focus, .btn-config-action:hover {
@@ -223,6 +225,17 @@
       grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
       gap: 14px;
       align-content: start;
+    }
+
+    @media (max-width: 1120px) {
+      header.app-header {
+        flex-wrap: wrap;
+        row-gap: 6px;
+      }
+      .category-pills {
+        order: 3;
+        width: 100%;
+      }
     }
 
     @media (max-width: 768px) {
@@ -374,6 +387,8 @@
     .card-canalrural { background: linear-gradient(135deg, #14532d 0%, #166534 60%, #84cc16 100%); }
     .card-canal26 { background: linear-gradient(135deg, #7f1d1d 0%, #991b1b 60%, #ef4444 100%); }
     .card-quieromusica { background: linear-gradient(135deg, #4c1d95 0%, #6d28d9 60%, #c084fc 100%); }
+    .card-portal { background: linear-gradient(135deg, #1e1b4b 0%, #312e81 55%, #4f46e5 100%); border-color: rgba(129, 140, 248, 0.35); }
+    .source-type-tag.tag-portal { background: rgba(79, 70, 229, 0.85); border-color: #a5b4fc; color: #ffffff; }
 
     /* Barra inferior de estado */
     footer.app-footer {
@@ -727,6 +742,7 @@
         <button class="btn-pill" id="pill-deportes" data-category="deportes" tabindex="0">⚽ Deportes</button>
         <button class="btn-pill" id="pill-aire" data-category="aire" tabindex="0">Aire</button>
         <button class="btn-pill" id="pill-noticias" data-category="noticias" tabindex="0">Noticias</button>
+        <button class="btn-pill" id="pill-portales" data-category="portales" title="Portales Web" tabindex="0">🌐 Portales</button>
         <button class="btn-pill" id="pill-fav" data-category="favoritos" tabindex="0">⭐ Favoritos</button>
       </nav>
 
@@ -869,15 +885,31 @@
       }
     }
 
+    // Puente opcional solo para emulador local en PC (localhost)
+    if (!window.AndroidBridge && (location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+      try {
+        if (window.parent && window.parent !== window && window.parent.__ANDYTV_EMU_BRIDGE__) {
+          window.AndroidBridge = window.parent.__ANDYTV_EMU_BRIDGE__;
+        }
+      } catch (e) {}
+    }
+
     // Detección de entorno Android TV Wrapper vs Navegador Web
     const isAndroidApp = !!(window.AndroidBridge && typeof window.AndroidBridge.playNativeHlsWithHeaders === "function");
     console.log("[AndyTV Plus] Entorno detectado:", isAndroidApp ? "Android TV Nativo (Media3/ExoPlayer)" : "Navegador Web / PWA (hls.js)");
 
     const CLOUDFLARE_WORKER_URL = "https://mi-tele-proxy.andresehansen.workers.dev";
-    function getProxiedUrl(targetUrl) {
+    function getProxiedUrl(targetUrl, headers) {
       if (!CLOUDFLARE_WORKER_URL || !targetUrl) return targetUrl;
       const base = CLOUDFLARE_WORKER_URL.endsWith("/") ? CLOUDFLARE_WORKER_URL.slice(0, -1) : CLOUDFLARE_WORKER_URL;
-      return `${base}/?url=${encodeURIComponent(targetUrl)}`;
+      let proxied = `${base}/?url=${encodeURIComponent(targetUrl)}`;
+      if (headers && typeof headers === "object") {
+        const refKey = Object.keys(headers).find(k => k.toLowerCase() === "referer");
+        if (refKey && headers[refKey]) {
+          proxied += `&referer=${encodeURIComponent(headers[refKey])}`;
+        }
+      }
+      return proxied;
     }
 
     // Reloj
@@ -890,14 +922,45 @@
     setInterval(updateClock, 1000);
     updateClock();
 
-    // Estado principal de canales
+    // Estado principal de canales y portales BYOL
     let BASE_CHANNELS = [];
     let MERGED_CHANNELS = [];
+    let PORTALS = [];
+    let ADBLOCK_DOMAINS = [];
+    let isPortalExoMode = false;
     let currentCategory = "all";
     let currentIndex = 0;
     let hlsInstance = null;
     let autoFallbackTimer = null;
     let overlayTimer = null;
+
+    function syncAdBlockDomainsToNative(domains) {
+      ADBLOCK_DOMAINS = Array.isArray(domains) ? domains : [];
+      if (window.AndroidBridge && typeof window.AndroidBridge.setAdBlockExtraDomains === "function") {
+        try {
+          window.AndroidBridge.setAdBlockExtraDomains(JSON.stringify(ADBLOCK_DOMAINS));
+        } catch (e) {
+          console.warn("[AndyTV Plus] No se pudieron enviar dominios AdBlock al puente nativo:", e);
+        }
+      }
+    }
+
+    function openWebPortal(portal) {
+      if (!portal || !portal.url) return;
+      const options = {
+        id: portal.id || "",
+        userAgent: portal.userAgent || "",
+        referer: portal.referer || "",
+        adblock: portal.adblock !== false,
+        adblockDomains: ADBLOCK_DOMAINS
+      };
+      if (window.AndroidBridge && typeof window.AndroidBridge.openWebPortal === "function") {
+        if (window.AndroidBridge.stopNativeHls) window.AndroidBridge.stopNativeHls();
+        window.AndroidBridge.openWebPortal(portal.url, portal.nombre || "Portal Web", JSON.stringify(options));
+      } else {
+        window.open(portal.url, "_blank", "noopener,noreferrer");
+      }
+    }
 
     // Almacenamiento local
     const STORAGE_GIST_KEY = "andytv_plus_gist_url";
@@ -945,18 +1008,28 @@
     }
 
     /* ==========================================================================
-       CARGA Y FUSIÓN DE CANALES: BASE + GIST + IPTV-ORG (WHITELIST)
+       CARGA Y FUSIÓN DE CANALES: BASE + GIST (CANALES, M3U, PORTALES, ADBLOCK)
        ========================================================================== */
 
-    const IPTV_ORG_WHITELIST = [
-      "Telefe", "El Trece", "eltrece", "El Nueve", "elnueve", "América", "America TV",
-      "TV Pública", "Televisión Pública", "Net TV", "Bravo TV",
-      "TN", "Todo Noticias", "C5N", "Crónica", "Cronica TV", "Canal 26", "LN+", "La Nación+", "A24"
-    ];
+    async function fetchTextWithTimeout(url, timeoutMs = 6000) {
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      try {
+        const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+        if (!res.ok) return null;
+        return await res.text();
+      } catch (e) {
+        return null;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
 
     async function loadAllChannels() {
       const statusEl = document.getElementById("status-source-summary");
       if (statusEl) statusEl.textContent = "⏳ Cargando señales...";
+
+      const gistUtils = window.AndyGistUtils;
 
       try {
         // 1. Cargar canales base
@@ -998,6 +1071,10 @@
       // 2. Cargar Secret Gist si está configurado
       const gistUrl = getSavedGistUrl();
       let gistCount = 0;
+      let m3uAddedSources = 0;
+      PORTALS = [];
+      let adblockDomains = [];
+
       if (gistUrl) {
         try {
           let fetchTarget = gistUrl.trim();
@@ -1011,8 +1088,8 @@
             fetchTarget = GIST_SHORTCUTS[fetchTarget.toLowerCase()];
           }
 
-          // Soporte inteligente para TV: ingresar solo el ID del Gist, atajo corto o URL completa
-          if (!fetchTarget.startsWith("http://") && !fetchTarget.startsWith("https://")) {
+          // Soporte inteligente para TV: ingresar solo el ID del Gist, atajo corto, ruta local o URL completa
+          if (!fetchTarget.startsWith("http://") && !fetchTarget.startsWith("https://") && !fetchTarget.startsWith("/") && !fetchTarget.startsWith("./")) {
             fetchTarget = `https://api.github.com/gists/${fetchTarget}`;
             isApi = true;
           } else if (fetchTarget.includes("gist.github.com") && !fetchTarget.includes("/raw") && !fetchTarget.includes("api.github.com")) {
@@ -1037,30 +1114,46 @@
                 } catch (e) {}
               }
             }
+
+            // 2a. Dominios AdBlock configurados en el JSON del usuario
+            if (gistUtils && typeof gistUtils.normalizeAdBlockDomains === "function") {
+              adblockDomains = gistUtils.normalizeAdBlockDomains(gistData);
+            }
+
+            // 2b. Portales web interactivos
+            if (gistUtils && typeof gistUtils.normalizePortals === "function") {
+              PORTALS = gistUtils.normalizePortals(gistData);
+            }
+
+            // 2c. Canales extra del Gist (con soporte completo de headers, referer, userAgent y web_portal)
             if (gistData && Array.isArray(gistData.canales)) {
               gistData.canales.forEach(canalExtra => {
                 gistCount++;
-                // Normalizar y deduplicar fuentes del gist (convierte blogs puente en embeds limpios)
                 const seenUrls = new Set();
                 const incomingSources = [];
                 (canalExtra.fuentes || []).forEach((f, fIdx) => {
-                  const cleanUrl = normalizeEmbedUrl(f.url);
-                  if (cleanUrl && !seenUrls.has(cleanUrl)) {
-                    seenUrls.add(cleanUrl);
-                    incomingSources.push({
-                      label: f.etiqueta || `Opción ${incomingSources.length + 1}`,
-                      tipo: (cleanUrl.includes("/embed2/") || f.tipo === "web_hls") ? "web_hls" : (f.tipo || "web_hls"),
-                      type: (cleanUrl.includes("/embed2/") || f.tipo === "web_hls") ? "web_hls" : (f.tipo || "web_hls"),
-                      url: cleanUrl,
-                      referer: f.referer || ""
-                    });
+                  const normalized = gistUtils && typeof gistUtils.normalizeGistSource === "function"
+                    ? gistUtils.normalizeGistSource(f, fIdx)
+                    : {
+                        label: f.etiqueta || `Opción ${fIdx + 1}`,
+                        tipo: (String(f.url || "").includes("/embed2/") || f.tipo === "web_hls") ? "web_hls" : (f.tipo || "web_hls"),
+                        type: (String(f.url || "").includes("/embed2/") || f.tipo === "web_hls") ? "web_hls" : (f.tipo || "web_hls"),
+                        url: normalizeEmbedUrl(f.url),
+                        referer: f.referer || "",
+                        headers: f.headers || {}
+                      };
+                  if (normalized && normalized.url && !seenUrls.has(normalized.url)) {
+                    seenUrls.add(normalized.url);
+                    incomingSources.push(normalized);
                   }
                 });
 
+                if (incomingSources.length === 0) return;
+
                 // Comprobar si el canal ya existe en la grilla base
-                const existing = merged.find(c => 
-                  c.id === canalExtra.id || 
-                  c.name.toLowerCase() === canalExtra.nombre.toLowerCase()
+                const existing = merged.find(c =>
+                  c.id === canalExtra.id ||
+                  c.name.toLowerCase() === String(canalExtra.nombre || "").toLowerCase()
                 );
 
                 if (existing) {
@@ -1072,22 +1165,44 @@
                     }
                   });
                 } else {
-                  // Canal nuevo (ej. Deportes)
+                  const catLower = (canalExtra.categoria || "deportes").toLowerCase();
                   const newChannel = {
-                    id: canalExtra.id,
+                    id: canalExtra.id || (gistUtils ? gistUtils.slugifyId(canalExtra.nombre) : `extra_${merged.length + 1}`),
                     number: merged.length + 1,
-                    category: (canalExtra.categoria || "deportes").toLowerCase(),
+                    category: catLower,
                     name: canalExtra.nombre,
                     subtitle: canalExtra.categoria || "Deportes",
-                    themeClass: `card-${canalExtra.id.replace(/[^a-z0-9]/g, '')} card-deportes`,
+                    themeClass: `card-${String(canalExtra.id || "").replace(/[^a-z0-9]/g, '')} card-deportes`,
                     type: incomingSources[0] ? incomingSources[0].tipo : "web_hls",
                     currentSourceIndex: 0,
                     sources: incomingSources,
-                    logoSvg: `<svg viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="#1e293b"/><text x="50" y="55" font-family="sans-serif" font-weight="900" font-size="20" fill="#38bdf8" text-anchor="middle">${canalExtra.nombre.slice(0, 7)}</text><text x="50" y="78" font-family="sans-serif" font-weight="800" font-size="12" fill="#facc15" text-anchor="middle">DEPORTES</text></svg>`
+                    logoSvg: `<svg viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="#1e293b"/><text x="50" y="55" font-family="sans-serif" font-weight="900" font-size="20" fill="#38bdf8" text-anchor="middle">${String(canalExtra.nombre || "").slice(0, 7)}</text><text x="50" y="78" font-family="sans-serif" font-weight="800" font-size="12" fill="#facc15" text-anchor="middle">${String(canalExtra.categoria || "EXTRA").slice(0, 9).toUpperCase()}</text></svg>`
                   };
                   merged.push(newChannel);
                 }
               });
+            }
+
+            // 2d. Listas .m3u declaradas por el usuario en el Gist (100% BYOL)
+            if (gistUtils && typeof gistUtils.collectM3uConfigs === "function") {
+              const m3uConfigs = gistUtils.collectM3uConfigs(gistData);
+              for (const cfg of m3uConfigs) {
+                try {
+                  const rawM3u = await fetchTextWithTimeout(cfg.url, 6000);
+                  if (rawM3u) {
+                    const entries = gistUtils.parseM3uPlaylist(rawM3u);
+                    const stats = gistUtils.mergeM3uEntries(merged, entries, {
+                      whitelist: cfg.whitelist,
+                      categoria: cfg.categoria,
+                      labelPrefix: cfg.nombre,
+                      maxNewChannels: cfg.maxNewChannels
+                    });
+                    m3uAddedSources += stats.addedSources;
+                  }
+                } catch (m3uErr) {
+                  console.warn("[AndyTV Plus] Error procesando lista M3U:", cfg.url, m3uErr);
+                }
+              }
             }
           }
         } catch (err) {
@@ -1095,15 +1210,20 @@
         }
       }
 
-      // La sincronización automática con listas comunitarias externas (iptv-org) está deshabilitada.
+      // Sincronizar dominios AdBlock del JSON hacia Android (lista vacía si no hay Gist)
+      syncAdBlockDomainsToNative(adblockDomains);
 
       MERGED_CHANNELS = merged;
       renderChannelsGrid();
       renderChannelBar();
 
       if (statusEl) {
-        statusEl.textContent = gistCount > 0 
-          ? `🟢 ${MERGED_CHANNELS.length} canales activos (+${gistCount} de Secret Gist)`
+        const extras = [];
+        if (gistCount > 0) extras.push(`+${gistCount} Gist`);
+        if (m3uAddedSources > 0) extras.push(`+${m3uAddedSources} M3U`);
+        if (PORTALS.length > 0) extras.push(`${PORTALS.length} portales`);
+        statusEl.textContent = extras.length > 0
+          ? `🟢 ${MERGED_CHANNELS.length} canales activos (${extras.join(" · ")})`
           : `🟢 ${MERGED_CHANNELS.length} canales verificados`;
       }
     }
@@ -1115,10 +1235,69 @@
     const container = document.getElementById("channels-container");
     const pills = document.querySelectorAll(".btn-pill");
 
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function createPortalCard(portal, favs) {
+      const card = document.createElement("div");
+      card.className = "channel-card card-portal";
+      card.tabIndex = 0;
+      card.setAttribute("role", "button");
+      card.setAttribute("data-portal-id", portal.id);
+
+      const isFav = favs.includes(portal.id);
+      const favHtml = isFav ? `<span class="fav-star-badge">⭐</span>` : "";
+      const initials = escapeHtml((portal.nombre || "WEB").slice(0, 6).toUpperCase());
+
+      card.innerHTML = `
+        <span class="channel-number-tag">🌐</span>
+        <span class="source-type-tag tag-portal">PORTAL WEB</span>
+        ${favHtml}
+        <div class="channel-header-row">
+          <div class="logo-container">
+            <svg viewBox="0 0 100 100">
+              <rect width="100" height="100" rx="20" fill="#1e1b4b"/>
+              <text x="50" y="54" font-family="sans-serif" font-weight="900" font-size="18" fill="#a5b4fc" text-anchor="middle">${initials}</text>
+              <text x="50" y="78" font-family="sans-serif" font-weight="800" font-size="12" fill="#facc15" text-anchor="middle">WEB TV</text>
+            </svg>
+          </div>
+          <div class="channel-id-info">
+            <div class="channel-title">${escapeHtml(portal.nombre)}</div>
+            <div class="channel-subtitle">${escapeHtml(portal.descripcion || portal.categoria || "Portal Web")}</div>
+          </div>
+        </div>
+      `;
+
+      card.addEventListener("click", () => openWebPortal(portal));
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.keyCode === 13) {
+          e.preventDefault();
+          openWebPortal(portal);
+        }
+      });
+      return card;
+    }
+
     function renderChannelsGrid() {
       if (!container) return;
       container.innerHTML = "";
       const favs = getFavorites();
+
+      if (currentCategory === "portales") {
+        if (PORTALS.length === 0) {
+          container.innerHTML = `<div style="grid-column: 1/-1; text-align: center; padding: 40px; color: #94a3b8; font-size: 1.15rem;">No hay portales web configurados.<br><span style="font-size: 0.92rem; color: #64748b;">Agregá la clave <code>"portales"</code> en tu Secret Gist desde ⚙️ Fuentes Extra.</span></div>`;
+          return;
+        }
+        PORTALS.forEach((portal) => {
+          container.appendChild(createPortalCard(portal, favs));
+        });
+        return;
+      }
 
       const filtered = MERGED_CHANNELS.filter(ch => {
         if (currentCategory === "all") return true;
@@ -1126,7 +1305,11 @@
         return ch.category === currentCategory;
       });
 
-      if (filtered.length === 0) {
+      const matchingPortals = currentCategory === "favoritos"
+        ? PORTALS.filter(p => favs.includes(p.id))
+        : (currentCategory === "all" ? PORTALS : []);
+
+      if (filtered.length === 0 && matchingPortals.length === 0) {
         container.innerHTML = `<div style="grid-column: 1/-1; text-align: center; padding: 40px; color: #94a3b8; font-size: 1.2rem;">No hay canales en esta sección.</div>`;
         return;
       }
@@ -1140,7 +1323,10 @@
 
         const isFav = favs.includes(channel.id);
         const favHtml = isFav ? `<span class="fav-star-badge">⭐</span>` : "";
-        const sourcesCount = (channel.sources && channel.sources.length > 1) ? `Multi (${channel.sources.length})` : "Directo";
+        const primaryType = channel.sources && channel.sources[0] ? (channel.sources[0].tipo || channel.sources[0].type) : "";
+        const sourcesCount = primaryType === "web_portal" && channel.sources.length === 1
+          ? "Portal"
+          : ((channel.sources && channel.sources.length > 1) ? `Multi (${channel.sources.length})` : "Directo");
 
         // EPG si está disponible
         let epgHtml = "";
@@ -1182,6 +1368,10 @@
         });
 
         container.appendChild(card);
+      });
+
+      matchingPortals.forEach((portal) => {
+        container.appendChild(createPortalCard(portal, favs));
       });
     }
 
@@ -1386,6 +1576,22 @@
 
       console.log(`[Play] Sintonizando: ${channel.name} | Tipo: ${sourceType} | URL: ${source.url}`);
 
+      if (sourceType === "web_portal") {
+        clearTimeout(autoFallbackTimer);
+        hideLoading();
+        viewPlayer.style.display = "none";
+        viewHome.style.display = "flex";
+        openWebPortal({
+          id: channel.id,
+          nombre: channel.name,
+          url: source.url,
+          userAgent: source.userAgent || "",
+          referer: source.referer || "",
+          adblock: source.adblock !== false
+        });
+        return;
+      }
+
       // RAMA A: APLICACIÓN ANDROID TV NATIVA
       if (isAndroidApp) {
         if (sourceType === "web_hls" || sourceType === "web_bridge") {
@@ -1514,12 +1720,12 @@
         video.style.display = "block";
         const hasCustomHeaders = source.headers && Object.keys(source.headers).length > 0;
         const shouldUseProxy = Boolean(source.useProxy || hasCustomHeaders);
-        startHlsStreamWeb(source.url, shouldUseProxy);
+        startHlsStreamWeb(source.url, shouldUseProxy, source.headers);
       }
     }
 
-    function startHlsStreamWeb(rawUrl, useProxy) {
-      const finalUrl = useProxy ? getProxiedUrl(rawUrl) : rawUrl;
+    function startHlsStreamWeb(rawUrl, useProxy, headers) {
+      const finalUrl = useProxy ? getProxiedUrl(rawUrl, headers) : rawUrl;
       if (Hls.isSupported()) {
         hlsInstance = new Hls({ enableWorker: true, lowLatencyMode: true });
         hlsInstance.loadSource(finalUrl);
@@ -1579,6 +1785,38 @@
       console.warn("Error extractor dinámico nativo:", err);
       switchChannelSourceAuto();
     };
+    window.onPortalExoPlayerStarted = function(title, streamUrl) {
+      currentPlayGen++;
+      clearTimeout(autoFallbackTimer);
+      clearTimeout(zapDebounceTimer);
+      isPortalExoMode = true;
+      if (hlsInstance) {
+        hlsInstance.destroy();
+        hlsInstance = null;
+      }
+      video.pause();
+      video.removeAttribute("src");
+      video.style.display = "none";
+      iframe.src = "about:blank";
+      iframe.style.display = "none";
+      viewHome.style.display = "none";
+      viewPlayer.style.display = "flex";
+      setNativeExoTransparent(true);
+      const sidePanel = document.querySelector(".overlay-middle");
+      if (sidePanel) sidePanel.style.display = "none";
+      if (btnSwitchSource) btnSwitchSource.style.display = "none";
+      if (btnPlayerFav) btnPlayerFav.style.display = "none";
+      const safeTitle = title || "Portal Web";
+      document.getElementById("player-current-channel-title").textContent = `🌐 ${safeTitle}`;
+      document.getElementById("osd-channel-num").textContent = "🌐";
+      document.getElementById("osd-channel-name").textContent = safeTitle;
+      document.getElementById("osd-prog-title").textContent = "Reproducción en ExoPlayer (Pantalla Completa)";
+      document.getElementById("osd-prog-time").textContent = "EN VIVO";
+      document.getElementById("osd-prog-next").textContent = "Presioná Atrás para salir";
+      document.getElementById("osd-source-tag").textContent = "ExoPlayer Nativo";
+      hideLoading();
+      resetOverlayTimer();
+    };
 
     function switchChannelSourceAuto() {
       clearTimeout(autoFallbackTimer);
@@ -1616,8 +1854,13 @@
     btnSwitchSource.addEventListener("click", switchChannelSourceManual);
     btnPlayerBack.addEventListener("click", () => {
       currentPlayGen++;
+      isPortalExoMode = false;
       clearTimeout(autoFallbackTimer);
       clearTimeout(zapDebounceTimer);
+      const sidePanel = document.querySelector(".overlay-middle");
+      if (sidePanel) sidePanel.style.display = "";
+      if (btnSwitchSource) btnSwitchSource.style.display = "";
+      if (btnPlayerFav) btnPlayerFav.style.display = "";
       if (hlsInstance) {
         hlsInstance.destroy();
         hlsInstance = null;
@@ -1733,6 +1976,7 @@
     }
 
     function handleDigitInput(digit) {
+      if (isPortalExoMode) return;
       if (!/^[0-9]$/.test(String(digit))) return;
       const maxDigits = MERGED_CHANNELS.length >= 100 ? 3 : 2;
       if (numericBuffer.length >= maxDigits) numericBuffer = "";
@@ -1755,6 +1999,7 @@
     }
 
     function changeChannelRelative(delta) {
+      if (isPortalExoMode) return;
       if (!MERGED_CHANNELS || MERGED_CHANNELS.length === 0) return;
       currentIndex = (currentIndex + delta + MERGED_CHANNELS.length) % MERGED_CHANNELS.length;
       const channel = MERGED_CHANNELS[currentIndex];

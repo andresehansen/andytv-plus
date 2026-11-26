@@ -67,20 +67,14 @@ public class MainActivity extends Activity {
     private static final String LOCAL_FALLBACK_URL = BuildConfig.LOCAL_FALLBACK_URL;
     private static final String DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
-    // Lista ligera de dominios de anuncios y popups bloqueados a nivel nativo (acelera carga de embeds deportivos)
-    private static final String[] AD_BLOCK_DOMAINS = {
-        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "popads.net", "popcash.net", "propellerads.com", "adnxs.com",
-        "exoclick.com", "juicyads.com", "realsrv.com", "histats.com",
-        "acscdn.com", "usrpubtrk.com", "clickadu.com", "adsterra.com",
-        "hilltopads.net", "trafficjunky.net", "zedo.com", "outbrain.com",
-        "taboola.com", "yandex.ru/ads", "mc.yandex.ru"
-    };
+    // Filtro de dominios alimentado 100% desde el JSON del usuario (BYOL, sin dominios hardcodeados)
+    private final AdBlockFilter adBlockFilter = new AdBlockFilter();
 
     private FrameLayout rootLayout;
     private PlayerView exoPlayerView;
     private ExoPlayer exoPlayer;
     private WebView webView;
+    private PortalBrowserOverlay portalOverlay;
     private long lastBackPressTime = 0;
     private boolean usingFallback = false;
 
@@ -126,8 +120,38 @@ public class MainActivity extends Activity {
             webView.setLayoutParams(webParams);
             webView.setBackgroundColor(Color.parseColor("#080c14"));
 
+            // Overlay dedicado del Navegador TV para portales web BYOL
+            portalOverlay = new PortalBrowserOverlay(this, adBlockFilter, new PortalBrowserOverlay.PortalListener() {
+                @Override
+                public void onTransferToExoPlayer(String title, String streamUrl, String headersJson) {
+                    playNativeHlsWithHeaders(streamUrl, headersJson);
+                    if (webView != null) {
+                        String js = "if(window.onPortalExoPlayerStarted) window.onPortalExoPlayerStarted("
+                            + JSONObject.quote(title != null ? title : "Portal Web") + ", "
+                            + JSONObject.quote(streamUrl != null ? streamUrl : "") + ");";
+                        webView.evaluateJavascript(js, null);
+                        webView.requestFocus();
+                    }
+                    safeHideSystemUI();
+                }
+
+                @Override
+                public void onPortalClosed() {
+                    if (webView != null) {
+                        webView.requestFocus();
+                    }
+                    safeHideSystemUI();
+                }
+
+                @Override
+                public void onRequestHideSystemUI() {
+                    safeHideSystemUI();
+                }
+            });
+
             rootLayout.addView(exoPlayerView);
             rootLayout.addView(webView);
+            rootLayout.addView(portalOverlay);
             setContentView(rootLayout);
 
             // Ocultar barras de sistema de manera segura (después de setContentView)
@@ -193,13 +217,9 @@ public class MainActivity extends Activity {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     if (request != null && request.getUrl() != null) {
-                        String url = request.getUrl().toString().toLowerCase(Locale.ROOT);
-                        if (isAdDomain(url)) {
-                            return new WebResourceResponse(
-                                "text/plain",
-                                "UTF-8",
-                                new ByteArrayInputStream("".getBytes(StandardCharsets.UTF_8))
-                            );
+                        String url = request.getUrl().toString();
+                        if (adBlockFilter.isBlockedUrl(url)) {
+                            return AdBlockFilter.emptyResponse();
                         }
                     }
                     return super.shouldInterceptRequest(view, request);
@@ -214,7 +234,7 @@ public class MainActivity extends Activity {
                         if (!lower.startsWith("http://") && !lower.startsWith("https://") && !lower.startsWith("file://")) {
                             return true;
                         }
-                        if (isAdDomain(lower)) {
+                        if (adBlockFilter.isBlockedUrl(lower)) {
                             return true;
                         }
                         // Si un iframe intenta redirigir la ventana principal a otro dominio, bloquearlo
@@ -265,13 +285,17 @@ public class MainActivity extends Activity {
         }
     }
 
-    private boolean isAdDomain(String urlLower) {
-        for (String domain : AD_BLOCK_DOMAINS) {
-            if (urlLower.contains(domain)) {
-                return true;
-            }
-        }
-        return false;
+    public void setAdBlockExtraDomains(String domainsJson) {
+        adBlockFilter.setDomainsFromJson(domainsJson);
+        Log.d(TAG, "Dominios AdBlock cargados desde JSON: " + adBlockFilter.getDomainCount());
+    }
+
+    public void openWebPortal(String url, String title, String optionsJson) {
+        runOnUiThread(() -> {
+            if (portalOverlay == null) return;
+            stopNativeHls();
+            portalOverlay.openPortal(url, title, optionsJson);
+        });
     }
 
     private DefaultHttpDataSource.Factory httpDataSourceFactory;
@@ -573,6 +597,12 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (portalOverlay != null && portalOverlay.isOpen()) {
+            if (portalOverlay.handleKeyEvent(event)) {
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
         if (webView != null && event != null) {
             int keyCode = event.getKeyCode();
             boolean isChUp = (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_PAGE_UP);
@@ -604,6 +634,13 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (portalOverlay != null && portalOverlay.isOpen()) {
+            if (keyCode == KeyEvent.KEYCODE_BACK) {
+                portalOverlay.handleBackKey();
+                return true;
+            }
+            return portalOverlay.handleKeyEvent(event);
+        }
         if (webView == null) return super.onKeyDown(keyCode, event);
 
         if (keyCode == KeyEvent.KEYCODE_BACK) {
@@ -649,6 +686,7 @@ public class MainActivity extends Activity {
         super.onResume();
         safeHideSystemUI();
         if (webView != null) webView.onResume();
+        if (portalOverlay != null) portalOverlay.onHostResume();
         if (exoPlayer != null && exoPlayerView != null && exoPlayerView.getVisibility() == View.VISIBLE) {
             exoPlayer.setPlayWhenReady(true);
         }
@@ -664,11 +702,16 @@ public class MainActivity extends Activity {
         if (exoPlayer != null && exoPlayer.isPlaying()) {
             exoPlayer.setPlayWhenReady(false);
         }
+        if (portalOverlay != null) portalOverlay.onHostPause();
         if (webView != null) webView.onPause();
     }
 
     @Override
     protected void onDestroy() {
+        if (portalOverlay != null) {
+            portalOverlay.onHostDestroy();
+            portalOverlay = null;
+        }
         if (exoPlayer != null) {
             exoPlayer.release();
             exoPlayer = null;

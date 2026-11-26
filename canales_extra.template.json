@@ -1,11 +1,35 @@
 {
-  "version": 1,
-  "updated_at": "2026-11-20",
-  "iptv_org_ar_url": "https://iptv-org.github.io/iptv/countries/ar.m3u",
+  "version": 2,
+  "updated_at": "2026-11-26",
+  "iptv_org_ar_url": "https://ejemplo.invalid/listas/ar.m3u",
   "iptv_org_whitelist": [
     "Telefe", "El Trece", "eltrece", "El Nueve", "elnueve", "América", "America TV",
     "TV Pública", "Televisión Pública", "Net TV", "Bravo TV",
     "TN", "Todo Noticias", "C5N", "Crónica", "Cronica TV", "Canal 26", "LN+", "La Nación+", "A24"
+  ],
+  "m3u_sources": [
+    {
+      "nombre": "Lista Abierta Ejemplo",
+      "url": "https://ejemplo.invalid/listas/canales_abiertos.m3u",
+      "categoria": "Aire",
+      "whitelist": ["Canal Ejemplo 1", "Canal Ejemplo 2"]
+    }
+  ],
+  "adblock_extra_domains": [
+    "ads.ejemplo.invalid",
+    "popups.ejemplo.invalid",
+    "tracker.ejemplo.invalid"
+  ],
+  "portales": [
+    {
+      "id": "ejemplo_portal",
+      "nombre": "Portal Ejemplo",
+      "categoria": "Portales",
+      "descripcion": "Portal web interactivo de ejemplo (BYOL)",
+      "url": "https://ejemplo.com/tv",
+      "userAgent": "",
+      "adblock": true
+    }
   ],
   "canales": [
     {
@@ -15,10 +39,14 @@
       "prioridad": "primaria",
       "fuentes": [
         {
-          "etiqueta": "Opción 1 (Directo)",
+          "etiqueta": "Opción 1 (Directo con Headers)",
           "tipo": "hls",
           "url": "https://ejemplo.com/live/stream.m3u8",
-          "referer": "https://ejemplo.com/"
+          "referer": "https://ejemplo.com/",
+          "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0",
+          "headers": {
+            "Origin": "https://ejemplo.com"
+          }
         }
       ]
     },
@@ -33,6 +61,11 @@
           "tipo": "web_hls",
           "url": "https://ejemplo.com/embed/player.html",
           "referer": "https://ejemplo.com/"
+        },
+        {
+          "etiqueta": "Abrir en Navegador TV",
+          "tipo": "web_portal",
+          "url": "https://ejemplo.com/vivo"
         }
       ]
     }
