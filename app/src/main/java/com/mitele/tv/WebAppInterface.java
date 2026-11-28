@@ -54,14 +54,4 @@ public class WebAppInterface {
     public void reloadRemoteApp() {
         activity.reloadRemoteApp();
     }
-
-    @JavascriptInterface
-    public void openWebPortal(String url, String title, String optionsJson) {
-        activity.openWebPortal(url, title, optionsJson);
-    }
-
-    @JavascriptInterface
-    public void setAdBlockExtraDomains(String domainsJson) {
-        activity.setAdBlockExtraDomains(domainsJson);
-    }
 }

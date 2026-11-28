@@ -4,18 +4,13 @@ const fs = require("fs");
 const path = require("path");
 
 const root = path.join(__dirname, "..");
-const gistUtils = require(path.join(root, "gist-utils.js"));
 
-test("canales_extra.template.json: estructura y esquema válidos para Secret Gist BYOL v2", () => {
+test("canales_extra.template.json: estructura y esquema válidos para Secret Gist", () => {
   const file = path.join(root, "canales_extra.template.json");
   assert.strictEqual(fs.existsSync(file), true, "El archivo template debe existir");
   const data = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.strictEqual(typeof data.version, "number");
   assert.strictEqual(Array.isArray(data.iptv_org_whitelist), true);
-  assert.strictEqual(Array.isArray(data.m3u_sources), true);
-  assert.strictEqual(Array.isArray(data.adblock_extra_domains), true);
-  assert.strictEqual(Array.isArray(data.portales), true);
-  assert.strictEqual(data.portales.length >= 1, true);
   assert.strictEqual(Array.isArray(data.canales), true);
   assert.strictEqual(data.canales.length >= 1, true);
 
@@ -30,146 +25,6 @@ test("canales_extra.template.json: estructura y esquema válidos para Secret Gis
       assert.ok(f.url, "Fuente debe tener url");
     });
   });
-
-  data.portales.forEach(p => {
-    assert.ok(p.id, "Cada portal debe tener id");
-    assert.ok(p.nombre, "Cada portal debe tener nombre");
-    assert.ok(p.url && /^https?:\/\//i.test(p.url), "Cada portal debe tener url http(s)");
-  });
-});
-
-test("gist-utils: buildSourceHeaders y normalizeGistSource propagan referer, userAgent y headers sin romper retrocompatibilidad", () => {
-  const full = gistUtils.normalizeGistSource({
-    etiqueta: "HLS Con Headers",
-    tipo: "hls",
-    url: "https://ejemplo.invalid/live/ch1.m3u8",
-    referer: "https://ejemplo.invalid/",
-    userAgent: "CustomTV/1.0",
-    headers: {
-      Origin: "https://ejemplo.invalid",
-      "X-Token": "abc"
-    }
-  }, 0);
-
-  assert.strictEqual(full.tipo, "hls");
-  assert.strictEqual(full.headers.Referer, "https://ejemplo.invalid/");
-  assert.strictEqual(full.headers["User-Agent"], "CustomTV/1.0");
-  assert.strictEqual(full.headers.Origin, "https://ejemplo.invalid");
-  assert.strictEqual(full.headers["X-Token"], "abc");
-
-  // Retrocompatibilidad: fuente legacy sin headers ni userAgent
-  const legacy = gistUtils.normalizeGistSource({
-    etiqueta: "Legacy",
-    tipo: "hls",
-    url: "https://ejemplo.invalid/live/ch2.m3u8"
-  }, 1);
-  assert.strictEqual(legacy.tipo, "hls");
-  assert.deepStrictEqual(legacy.headers, {});
-  assert.strictEqual(legacy.referer, "");
-
-  // Tipo web_portal se conserva intacto
-  const portalSrc = gistUtils.normalizeGistSource({
-    etiqueta: "Abrir Portal",
-    tipo: "web_portal",
-    url: "https://ejemplo.invalid/tv"
-  }, 0);
-  assert.strictEqual(portalSrc.tipo, "web_portal");
-});
-
-test("gist-utils: parseM3uPlaylist y mergeM3uEntries filtran por whitelist, extraen EXTVLCOPT y deduplican", () => {
-  const sampleM3u = [
-    "#EXTM3U",
-    '#EXTINF:-1 tvg-name="TN" group-title="Noticias",TN (1080p)',
-    "#EXTVLCOPT:http-referrer=https://ejemplo.invalid/ref/",
-    "https://ejemplo.invalid/tn_m3u.m3u8",
-    '#EXTINF:-1 tvg-name="TNT Sports" group-title="Deportes",TNT Sports HD',
-    "https://ejemplo.invalid/tnt.m3u8",
-    '#EXTINF:-1 tvg-name="Canal Nuevo" group-title="Aire",Canal Nuevo (720p)',
-    "https://ejemplo.invalid/nuevo.m3u8",
-    '#EXTINF:-1 tvg-name="No HLS",Canal MP4',
-    "https://ejemplo.invalid/video.mp4"
-  ].join("\n");
-
-  const parsed = gistUtils.parseM3uPlaylist(sampleM3u);
-  assert.strictEqual(parsed.length, 3, "Solo debe incluir URLs .m3u8");
-  assert.strictEqual(parsed[0].headers.Referer, "https://ejemplo.invalid/ref/");
-
-  const merged = [
-    {
-      id: "tn",
-      number: 1,
-      category: "noticias",
-      name: "TN",
-      subtitle: "Todo Noticias",
-      sources: [{ label: "Oficial", type: "hls", url: "https://ejemplo.invalid/tn_oficial.m3u8" }]
-    }
-  ];
-
-  const stats = gistUtils.mergeM3uEntries(merged, parsed, {
-    whitelist: ["TN", "Canal Nuevo"],
-    categoria: "aire",
-    labelPrefix: "Lista M3U"
-  });
-
-  // TN debe agregarse como fuente secundaria sin duplicar canal, y TNT NO debe pasar la whitelist de "TN"
-  assert.strictEqual(merged.length, 2, "Debe haber 2 canales (TN existente + Canal Nuevo)");
-  assert.strictEqual(merged[0].sources.length, 2, "TN debe recibir la fuente M3U secundaria");
-  assert.strictEqual(merged[0].sources[1].tipo, "hls");
-  assert.strictEqual(merged[0].sources[1].headers.Referer, "https://ejemplo.invalid/ref/");
-  assert.strictEqual(merged[1].name, "Canal Nuevo");
-  assert.strictEqual(stats.addedChannels, 1);
-  assert.strictEqual(stats.addedSources, 2);
-});
-
-test("gist-utils: normalizePortals y normalizeAdBlockDomains sanitizan entradas del JSON", () => {
-  const portals = gistUtils.normalizePortals({
-    portales: [
-      { id: "p1", nombre: "Portal Uno", url: "https://ejemplo.invalid/tv" },
-      { id: "p_bad", nombre: "Inválido", url: "javascript:alert(1)" }
-    ]
-  });
-  assert.strictEqual(portals.length, 1);
-  assert.strictEqual(portals[0].id, "p1");
-  assert.strictEqual(portals[0].adblock, true);
-
-  const domains = gistUtils.normalizeAdBlockDomains({
-    adblock_extra_domains: ["https://ADS.Ejemplo.Invalid/", "ads.ejemplo.invalid", "  ", "pop.ejemplo.invalid"]
-  });
-  assert.deepStrictEqual(domains, ["ads.ejemplo.invalid", "pop.ejemplo.invalid"]);
-});
-
-test("assets/www: index.html, gist-utils.js y sw.js están sincronizados con la raíz", () => {
-  ["index.html", "gist-utils.js", "sw.js"].forEach((rel) => {
-    const rootContent = fs.readFileSync(path.join(root, rel), "utf8");
-    const assetContent = fs.readFileSync(path.join(root, "app", "src", "main", "assets", "www", rel), "utf8");
-    assert.strictEqual(rootContent, assetContent, `${rel} debe estar sincronizado con app/src/main/assets/www/${rel}`);
-  });
-});
-
-test("Android TV: appId/appName separados (AndyTV Plus 3), AdBlock 100% JSON y módulos de PortalBrowserOverlay", () => {
-  const gradle = fs.readFileSync(path.join(root, "app", "build.gradle"), "utf8");
-  assert.match(gradle, /applicationId\s+"com\.mitele\.tv\.plus\.v3"/, "Debe usar applicationId nuevo para no pisar v2");
-  assert.match(gradle, /appName:\s*"AndyTV Plus 3"/, "Debe usar nombre de app separado");
-
-  const mainJava = fs.readFileSync(path.join(root, "app", "src", "main", "java", "com", "mitele", "tv", "MainActivity.java"), "utf8");
-  const adBlockJava = fs.readFileSync(path.join(root, "app", "src", "main", "java", "com", "mitele", "tv", "AdBlockFilter.java"), "utf8");
-  const bridgeJava = fs.readFileSync(path.join(root, "app", "src", "main", "java", "com", "mitele", "tv", "WebAppInterface.java"), "utf8");
-  const portalJava = fs.readFileSync(path.join(root, "app", "src", "main", "java", "com", "mitele", "tv", "PortalBrowserOverlay.java"), "utf8");
-
-  // Verificar que no haya dominios de anuncios hardcodeados en Java (AdBlock 100% JSON BYOL)
-  ["doubleclick.net", "googlesyndication.com", "popads.net", "propellerads.com"].forEach((d) => {
-    assert.strictEqual(mainJava.includes(d), false, `MainActivity.java no debe hardcodear ${d}`);
-    assert.strictEqual(adBlockJava.includes(d), false, `AdBlockFilter.java no debe hardcodear ${d}`);
-  });
-
-  // Verificar puente JS y módulo PortalBrowserOverlay
-  assert.match(bridgeJava, /void\s+openWebPortal\s*\(/);
-  assert.match(bridgeJava, /void\s+setAdBlockExtraDomains\s*\(/);
-  assert.match(portalJava, /onShowCustomView/);
-  assert.match(portalJava, /onHideCustomView/);
-  assert.match(portalJava, /KEYCODE_CHANNEL_UP/);
-  assert.match(portalJava, /\.m3u8/);
-  assert.match(portalJava, /\.mpd/);
 });
 
 test("manifest.json: PWA manifest válido", () => {

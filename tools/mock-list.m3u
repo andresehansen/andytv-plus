@@ -1,8 +1,0 @@
-#EXTM3U
-#EXTINF:-1 tvg-id="TN.ar" tvg-name="TN" group-title="Noticias",TN (1080p M3U)
-#EXTVLCOPT:http-referrer=https://ejemplo.invalid/tn/
-https://ejemplo.invalid/streams/tn_backup.m3u8
-#EXTINF:-1 tvg-id="CanalAbierto.ar" tvg-name="Canal Abierto Demo" group-title="Aire",Canal Abierto Demo (720p)
-https://ejemplo.invalid/streams/canal_abierto_demo.m3u8
-#EXTINF:-1 tvg-id="Bloqueado.ar" tvg-name="Canal No Permitido" group-title="Otros",Canal No Permitido
-https://ejemplo.invalid/streams/no_permitido.m3u8
