@@ -2,7 +2,7 @@ name: Build AndyTV Plus APK & Deploy Web
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, feat/andytv-plus-3 ]
   workflow_dispatch:
 
 permissions:
@@ -50,6 +50,7 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
 
   deploy-web:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
