@@ -64,4 +64,19 @@ public class WebAppInterface {
     public void setAdBlockExtraDomains(String domainsJson) {
         activity.setAdBlockExtraDomains(domainsJson);
     }
+
+    @JavascriptInterface
+    public void seekNativeRelativeMs(long deltaMs) {
+        activity.seekNativeRelativeMs(deltaMs);
+    }
+
+    @JavascriptInterface
+    public void toggleNativePlayPause() {
+        activity.toggleNativePlayPause();
+    }
+
+    @JavascriptInterface
+    public void seekNativeToLive() {
+        activity.seekNativeToLive();
+    }
 }

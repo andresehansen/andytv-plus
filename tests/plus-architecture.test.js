@@ -185,6 +185,14 @@ test("Android TV: appId/appName separados (AndyTV Plus 3), aislamiento OTA, AdBl
   // Verificar puente JS y módulo PortalBrowserOverlay (control remoto + 0-9 + inicio + fullscreen + sniffer)
   assert.match(bridgeJava, /void\s+openWebPortal\s*\(/);
   assert.match(bridgeJava, /void\s+setAdBlockExtraDomains\s*\(/);
+  assert.match(bridgeJava, /void\s+seekNativeRelativeMs\s*\(/);
+  assert.match(bridgeJava, /void\s+toggleNativePlayPause\s*\(/);
+  assert.match(bridgeJava, /void\s+seekNativeToLive\s*\(/);
+  assert.match(mainJava, /setBackBuffer\s*\(/);
+  assert.match(mainJava, /KEYCODE_MEDIA_PLAY_PAUSE/);
+  assert.match(indexHtml, /id="dvr-controls-bar"/);
+  assert.match(indexHtml, /enablejsapi=1/);
+  assert.match(indexHtml, /backBufferLength:\s*180/);
   assert.match(portalJava, /onShowCustomView/);
   assert.match(portalJava, /onHideCustomView/);
   assert.match(portalJava, /KEYCODE_CHANNEL_UP/);

@@ -7,6 +7,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.util.Log;
 import android.util.Rational;
@@ -38,6 +40,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
@@ -300,6 +303,17 @@ public class MainActivity extends Activity {
 
     private DefaultHttpDataSource.Factory httpDataSourceFactory;
     private final AtomicLong activePlaySeq = new AtomicLong(0);
+    private final Handler timeshiftHandler = new Handler(Looper.getMainLooper());
+    private final Timeline.Window reusableTimelineWindow = new Timeline.Window();
+    private final Runnable timeshiftTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (exoPlayer != null && exoPlayerView != null && exoPlayerView.getVisibility() == View.VISIBLE) {
+                pushNativeTimeshiftState();
+                timeshiftHandler.postDelayed(this, 1000);
+            }
+        }
+    };
 
     private void ensureExoPlayer(Map<String, String> customHeaders) {
         try {
@@ -344,6 +358,7 @@ public class MainActivity extends Activity {
                         1500,  // Buffer para empezar a reproducir rápido
                         3000   // Buffer tras re-buffering
                     )
+                    .setBackBuffer(180000, true) // 3 min de Timeshift local en RAM desde keyframe
                     .build();
 
                 AudioAttributes audioAttributes = new AudioAttributes.Builder()
@@ -462,6 +477,8 @@ public class MainActivity extends Activity {
                     exoPlayer.setMediaItem(mediaItem);
                     exoPlayer.prepare();
                     exoPlayer.setPlayWhenReady(true);
+                    timeshiftHandler.removeCallbacks(timeshiftTicker);
+                    timeshiftHandler.postDelayed(timeshiftTicker, 1000);
                     if (webView != null) {
                         webView.requestFocus();
                     }
@@ -479,6 +496,7 @@ public class MainActivity extends Activity {
         activePlaySeq.incrementAndGet();
         runOnUiThread(() -> {
             try {
+                timeshiftHandler.removeCallbacks(timeshiftTicker);
                 if (exoPlayer != null) {
                     exoPlayer.stop();
                     exoPlayer.clearMediaItems();
@@ -493,6 +511,95 @@ public class MainActivity extends Activity {
                 Log.w(TAG, "Error en stopNativeHls", t);
             }
         });
+    }
+
+    public void seekNativeRelativeMs(long deltaMs) {
+        runOnUiThread(() -> {
+            try {
+                if (exoPlayer == null || exoPlayerView == null || exoPlayerView.getVisibility() != View.VISIBLE) return;
+                if (!exoPlayer.isCurrentMediaItemSeekable()) {
+                    Toast.makeText(MainActivity.this, "Esta señal no admite retroceso", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                long currentPos = exoPlayer.getCurrentPosition();
+                long duration = exoPlayer.getDuration();
+                long target = currentPos + deltaMs;
+                if (target < 0) target = 0;
+                if (duration != C.TIME_UNSET && duration > 0 && target > duration) {
+                    target = duration;
+                }
+                exoPlayer.seekTo(target);
+                pushNativeTimeshiftState();
+            } catch (Throwable t) {
+                Log.w(TAG, "Error en seekNativeRelativeMs", t);
+            }
+        });
+    }
+
+    public void toggleNativePlayPause() {
+        runOnUiThread(() -> {
+            try {
+                if (exoPlayer == null || exoPlayerView == null || exoPlayerView.getVisibility() != View.VISIBLE) return;
+                boolean nextPlay = !exoPlayer.getPlayWhenReady();
+                exoPlayer.setPlayWhenReady(nextPlay);
+                pushNativeTimeshiftState();
+            } catch (Throwable t) {
+                Log.w(TAG, "Error en toggleNativePlayPause", t);
+            }
+        });
+    }
+
+    public void seekNativeToLive() {
+        runOnUiThread(() -> {
+            try {
+                if (exoPlayer == null || exoPlayerView == null || exoPlayerView.getVisibility() != View.VISIBLE) return;
+                exoPlayer.seekToDefaultPosition();
+                exoPlayer.setPlayWhenReady(true);
+                pushNativeTimeshiftState();
+            } catch (Throwable t) {
+                Log.w(TAG, "Error en seekNativeToLive", t);
+            }
+        });
+    }
+
+    private void pushNativeTimeshiftState() {
+        if (exoPlayer == null || webView == null) return;
+        try {
+            boolean paused = !exoPlayer.getPlayWhenReady();
+            boolean canSeek = exoPlayer.isCurrentMediaItemSeekable();
+            long durationMs = exoPlayer.getDuration();
+            long posMs = Math.max(0L, exoPlayer.getCurrentPosition());
+            long liveOffsetSec = 0L;
+            long windowSec = 0L;
+
+            Timeline timeline = exoPlayer.getCurrentTimeline();
+            if (timeline != null && !timeline.isEmpty()) {
+                int idx = exoPlayer.getCurrentMediaItemIndex();
+                if (idx >= 0 && idx < timeline.getWindowCount()) {
+                    timeline.getWindow(idx, reusableTimelineWindow);
+                    long winDurMs = reusableTimelineWindow.getDurationMs();
+                    if (winDurMs != C.TIME_UNSET && winDurMs > 0) {
+                        windowSec = winDurMs / 1000L;
+                        long liveEdgeMs = reusableTimelineWindow.isLive() && reusableTimelineWindow.getDefaultPositionMs() > 0
+                            ? reusableTimelineWindow.getDefaultPositionMs()
+                            : winDurMs;
+                        long diffMs = Math.max(0L, liveEdgeMs - posMs);
+                        liveOffsetSec = diffMs / 1000L;
+                    }
+                }
+            } else if (durationMs != C.TIME_UNSET && durationMs > 0) {
+                windowSec = durationMs / 1000L;
+                liveOffsetSec = Math.max(0L, (durationMs - posMs) / 1000L);
+            }
+
+            JSONObject state = new JSONObject();
+            state.put("paused", paused);
+            state.put("canSeek", canSeek);
+            state.put("liveOffsetSec", liveOffsetSec);
+            state.put("windowSec", windowSec);
+            String js = "if(window.onNativeTimeshiftState) window.onNativeTimeshiftState(" + state.toString() + ");";
+            webView.evaluateJavascript(js, null);
+        } catch (Throwable ignored) {}
     }
 
     public void setVideoAspectMode(String mode) {
@@ -628,6 +735,25 @@ public class MainActivity extends Activity {
                 }
                 return true;
             }
+            String mediaAction = null;
+            if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) mediaAction = "play_pause";
+            else if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) mediaAction = "play";
+            else if (keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) mediaAction = "pause";
+            else if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD) mediaAction = "rewind";
+            else if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_NEXT
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_STEP_FORWARD) mediaAction = "forward";
+            else if (keyCode == KeyEvent.KEYCODE_MEDIA_STOP) mediaAction = "live";
+            if (mediaAction != null) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    webView.evaluateJavascript("if(window.onAndroidMediaKey) window.onAndroidMediaKey('" + mediaAction + "');", null);
+                }
+                return true;
+            }
         }
         return super.dispatchKeyEvent(event);
     }
@@ -708,6 +834,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        timeshiftHandler.removeCallbacks(timeshiftTicker);
         if (portalOverlay != null) {
             portalOverlay.onHostDestroy();
             portalOverlay = null;
