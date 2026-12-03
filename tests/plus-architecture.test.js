@@ -190,7 +190,10 @@ test("Android TV: appId/appName separados (AndyTV Plus 3), aislamiento OTA, AdBl
   assert.match(bridgeJava, /void\s+seekNativeToLive\s*\(/);
   assert.match(mainJava, /setBackBuffer\s*\(/);
   assert.match(mainJava, /KEYCODE_MEDIA_PLAY_PAUSE/);
+  assert.match(mainJava, /KEYCODE_MEDIA_RECORD/);
+  assert.match(mainJava, /ERROR_CODE_BEHIND_LIVE_WINDOW/);
   assert.match(indexHtml, /id="dvr-controls-bar"/);
+  assert.match(indexHtml, /dvrAcceleratedSeek/);
   assert.match(indexHtml, /enablejsapi=1/);
   assert.match(indexHtml, /backBufferLength:\s*180/);
   assert.match(portalJava, /onShowCustomView/);

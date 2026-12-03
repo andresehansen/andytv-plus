@@ -737,6 +737,7 @@
     }
 
     document.querySelectorAll("[data-key]").forEach(btn => {
+      btn.addEventListener("mousedown", (e) => e.preventDefault());
       btn.addEventListener("click", () => dispatchTvKey(btn.getAttribute("data-key")));
     });
 
