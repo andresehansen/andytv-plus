@@ -7,6 +7,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.util.Log;
 import android.util.Rational;
@@ -38,6 +40,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
@@ -45,6 +48,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
+import androidx.webkit.WebViewAssetLoader;
 
 import org.json.JSONObject;
 
@@ -56,6 +60,8 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 @OptIn(markerClass = UnstableApi.class)
@@ -81,6 +87,9 @@ public class MainActivity extends Activity {
     private PlayerView exoPlayerView;
     private ExoPlayer exoPlayer;
     private WebView webView;
+    private WebViewAssetLoader assetLoader;
+    private HlsTimeshiftProxy hlsTimeshiftProxy;
+    private final ExecutorService dvrExecutor = Executors.newSingleThreadExecutor();
     private long lastBackPressTime = 0;
     private boolean usingFallback = false;
 
@@ -189,10 +198,20 @@ public class MainActivity extends Activity {
                 }
             });
 
+            // Servir assets locales desde un origen HTTPS real (necesario para YouTube Live DVR API y fetch local)
+            assetLoader = new WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .build();
+            hlsTimeshiftProxy = new HlsTimeshiftProxy(this);
+
             webView.setWebViewClient(new WebViewClient() {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     if (request != null && request.getUrl() != null) {
+                        WebResourceResponse assetResp = assetLoader.shouldInterceptRequest(request.getUrl());
+                        if (assetResp != null) {
+                            return assetResp;
+                        }
                         String url = request.getUrl().toString().toLowerCase(Locale.ROOT);
                         if (isAdDomain(url)) {
                             return new WebResourceResponse(
@@ -276,6 +295,18 @@ public class MainActivity extends Activity {
 
     private DefaultHttpDataSource.Factory httpDataSourceFactory;
     private final AtomicLong activePlaySeq = new AtomicLong(0);
+    private long lastMediaSeekRepeatMs = 0L;
+    private final Handler timeshiftHandler = new Handler(Looper.getMainLooper());
+    private final Timeline.Window reusableTimelineWindow = new Timeline.Window();
+    private final Runnable timeshiftTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (exoPlayer != null && exoPlayerView != null && exoPlayerView.getVisibility() == View.VISIBLE) {
+                pushNativeTimeshiftState();
+                timeshiftHandler.postDelayed(this, 1000);
+            }
+        }
+    };
 
     private void ensureExoPlayer(Map<String, String> customHeaders) {
         try {
@@ -320,6 +351,7 @@ public class MainActivity extends Activity {
                         1500,  // Buffer para empezar a reproducir rápido
                         3000   // Buffer tras re-buffering
                     )
+                    .setBackBuffer(180000, true) // 3 min backBuffer en RAM complementario al proxy DVR
                     .build();
 
                 AudioAttributes audioAttributes = new AudioAttributes.Builder()
@@ -345,6 +377,15 @@ public class MainActivity extends Activity {
 
                     @Override
                     public void onPlayerError(@NonNull PlaybackException error) {
+                        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && exoPlayer != null) {
+                            Log.w(TAG, "ExoPlayer detrás de la ventana en vivo; recuperando al borde en vivo...");
+                            exoPlayer.seekToDefaultPosition();
+                            exoPlayer.prepare();
+                            exoPlayer.setPlayWhenReady(true);
+                            Toast.makeText(MainActivity.this, "Límite de retroceso alcanzado · Volviendo al vivo", Toast.LENGTH_SHORT).show();
+                            pushNativeTimeshiftState();
+                            return;
+                        }
                         Log.e(TAG, "ExoPlayer error: " + error.getMessage(), error);
                         if (webView != null) {
                             webView.evaluateJavascript("if(window.onNativeVideoError) window.onNativeVideoError();", null);
@@ -417,13 +458,18 @@ public class MainActivity extends Activity {
                 }
 
                 Map<String, String> headersMap = new HashMap<>();
+                String customUa = DEFAULT_USER_AGENT;
                 if (headersJson != null && !headersJson.trim().isEmpty()) {
                     try {
                         JSONObject json = new JSONObject(headersJson);
                         Iterator<String> keys = json.keys();
                         while (keys.hasNext()) {
                             String k = keys.next();
-                            headersMap.put(k, json.optString(k, ""));
+                            String v = json.optString(k, "");
+                            headersMap.put(k, v);
+                            if ("user-agent".equalsIgnoreCase(k) && !v.trim().isEmpty()) {
+                                customUa = v.trim();
+                            }
                         }
                     } catch (Throwable ignored) {}
                 }
@@ -434,14 +480,44 @@ public class MainActivity extends Activity {
                     exoPlayer.stop();
                     exoPlayer.clearMediaItems();
                     exoPlayerView.setVisibility(View.VISIBLE);
-                    MediaItem mediaItem = MediaItem.fromUri(Uri.parse(url));
-                    exoPlayer.setMediaItem(mediaItem);
-                    exoPlayer.prepare();
-                    exoPlayer.setPlayWhenReady(true);
-                    if (webView != null) {
-                        webView.requestFocus();
-                    }
+                    timeshiftHandler.removeCallbacks(timeshiftTicker);
                 }
+
+                final String finalUa = customUa;
+                final Map<String, String> finalHeaders = new HashMap<>(headersMap);
+                // Iniciar sesión local de Timeshift DVR en segundo plano (con fallback automático a HLS directo)
+                dvrExecutor.execute(() -> {
+                    String playUrl = url;
+                    if (hlsTimeshiftProxy != null && url != null && url.toLowerCase(Locale.ROOT).contains(".m3u8")) {
+                        String localDvrUrl = hlsTimeshiftProxy.startSession(url, finalHeaders, finalUa);
+                        if (localDvrUrl != null) {
+                            playUrl = localDvrUrl;
+                        }
+                    }
+                    final String resolvedUrl = playUrl;
+                    runOnUiThread(() -> {
+                        if (mySeq != activePlaySeq.get()) return;
+                        try {
+                            if (exoPlayerView != null && exoPlayer != null) {
+                                exoPlayerView.setVisibility(View.VISIBLE);
+                                MediaItem mediaItem = MediaItem.fromUri(Uri.parse(resolvedUrl));
+                                exoPlayer.setMediaItem(mediaItem);
+                                exoPlayer.prepare();
+                                exoPlayer.setPlayWhenReady(true);
+                                timeshiftHandler.removeCallbacks(timeshiftTicker);
+                                timeshiftHandler.postDelayed(timeshiftTicker, 1000);
+                                if (webView != null) {
+                                    webView.requestFocus();
+                                }
+                            }
+                        } catch (Throwable t) {
+                            Log.e(TAG, "Error iniciando ExoPlayer con DVR", t);
+                            if (webView != null && mySeq == activePlaySeq.get()) {
+                                webView.evaluateJavascript("if(window.onNativeVideoError) window.onNativeVideoError();", null);
+                            }
+                        }
+                    });
+                });
             } catch (Throwable t) {
                 Log.e(TAG, "Error en playNativeHlsWithHeaders", t);
                 if (webView != null && mySeq == activePlaySeq.get()) {
@@ -453,8 +529,12 @@ public class MainActivity extends Activity {
 
     public void stopNativeHls() {
         activePlaySeq.incrementAndGet();
+        if (hlsTimeshiftProxy != null) {
+            dvrExecutor.execute(() -> hlsTimeshiftProxy.stopSession());
+        }
         runOnUiThread(() -> {
             try {
+                timeshiftHandler.removeCallbacks(timeshiftTicker);
                 if (exoPlayer != null) {
                     exoPlayer.stop();
                     exoPlayer.clearMediaItems();
@@ -469,6 +549,100 @@ public class MainActivity extends Activity {
                 Log.w(TAG, "Error en stopNativeHls", t);
             }
         });
+    }
+
+    public void seekNativeRelativeMs(long deltaMs) {
+        runOnUiThread(() -> {
+            try {
+                if (exoPlayer == null || exoPlayerView == null || exoPlayerView.getVisibility() != View.VISIBLE) return;
+                if (!exoPlayer.isCurrentMediaItemSeekable()) {
+                    Toast.makeText(MainActivity.this, "Esta señal no admite retroceso", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                long currentPos = exoPlayer.getCurrentPosition();
+                long duration = exoPlayer.getDuration();
+                long target = currentPos + deltaMs;
+                if (target < 0) target = 0;
+                if (deltaMs > 0 && duration != C.TIME_UNSET && duration > 0 && target >= duration - 3000L) {
+                    exoPlayer.seekToDefaultPosition();
+                    exoPlayer.setPlayWhenReady(true);
+                } else {
+                    if (duration != C.TIME_UNSET && duration > 0 && target > duration) {
+                        target = duration;
+                    }
+                    exoPlayer.seekTo(target);
+                }
+                pushNativeTimeshiftState();
+            } catch (Throwable t) {
+                Log.w(TAG, "Error en seekNativeRelativeMs", t);
+            }
+        });
+    }
+
+    public void toggleNativePlayPause() {
+        runOnUiThread(() -> {
+            try {
+                if (exoPlayer == null || exoPlayerView == null || exoPlayerView.getVisibility() != View.VISIBLE) return;
+                boolean nextPlay = !exoPlayer.getPlayWhenReady();
+                exoPlayer.setPlayWhenReady(nextPlay);
+                pushNativeTimeshiftState();
+            } catch (Throwable t) {
+                Log.w(TAG, "Error en toggleNativePlayPause", t);
+            }
+        });
+    }
+
+    public void seekNativeToLive() {
+        runOnUiThread(() -> {
+            try {
+                if (exoPlayer == null || exoPlayerView == null || exoPlayerView.getVisibility() != View.VISIBLE) return;
+                exoPlayer.seekToDefaultPosition();
+                exoPlayer.setPlayWhenReady(true);
+                pushNativeTimeshiftState();
+            } catch (Throwable t) {
+                Log.w(TAG, "Error en seekNativeToLive", t);
+            }
+        });
+    }
+
+    private void pushNativeTimeshiftState() {
+        if (exoPlayer == null || webView == null) return;
+        try {
+            boolean paused = !exoPlayer.getPlayWhenReady();
+            boolean canSeek = exoPlayer.isCurrentMediaItemSeekable();
+            long durationMs = exoPlayer.getDuration();
+            long posMs = Math.max(0L, exoPlayer.getCurrentPosition());
+            long liveOffsetSec = 0L;
+            long windowSec = 0L;
+
+            Timeline timeline = exoPlayer.getCurrentTimeline();
+            if (timeline != null && !timeline.isEmpty()) {
+                int idx = exoPlayer.getCurrentMediaItemIndex();
+                if (idx >= 0 && idx < timeline.getWindowCount()) {
+                    timeline.getWindow(idx, reusableTimelineWindow);
+                    long winDurMs = reusableTimelineWindow.getDurationMs();
+                    if (winDurMs != C.TIME_UNSET && winDurMs > 0) {
+                        windowSec = winDurMs / 1000L;
+                        long liveEdgeMs = reusableTimelineWindow.isLive() && reusableTimelineWindow.getDefaultPositionMs() > 0
+                            ? reusableTimelineWindow.getDefaultPositionMs()
+                            : winDurMs;
+                        long diffMs = Math.max(0L, liveEdgeMs - posMs);
+                        liveOffsetSec = diffMs / 1000L;
+                    }
+                }
+            } else if (durationMs != C.TIME_UNSET && durationMs > 0) {
+                windowSec = durationMs / 1000L;
+                liveOffsetSec = Math.max(0L, (durationMs - posMs) / 1000L);
+            }
+
+            JSONObject state = new JSONObject();
+            state.put("paused", paused);
+            state.put("canSeek", canSeek);
+            state.put("liveOffsetSec", liveOffsetSec);
+            state.put("windowSec", windowSec);
+            String js = "if(window.onNativeTimeshiftState) window.onNativeTimeshiftState(" + state.toString() + ");";
+            webView.evaluateJavascript(js, null);
+        } catch (Throwable ignored) {}
     }
 
     public void setVideoAspectMode(String mode) {
@@ -598,6 +772,32 @@ public class MainActivity extends Activity {
                 }
                 return true;
             }
+            String mediaAction = null;
+            if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) mediaAction = "play_pause";
+            else if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) mediaAction = "play";
+            else if (keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) mediaAction = "pause";
+            else if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD) mediaAction = "rewind";
+            else if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_NEXT
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_STEP_FORWARD) mediaAction = "forward";
+            else if (keyCode == KeyEvent.KEYCODE_MEDIA_RECORD
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_STOP
+                    || keyCode == KeyEvent.KEYCODE_PROG_RED) mediaAction = "live";
+            if (mediaAction != null) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    boolean isSeek = "rewind".equals(mediaAction) || "forward".equals(mediaAction);
+                    long now = System.currentTimeMillis();
+                    if (event.getRepeatCount() == 0 || (isSeek && (now - lastMediaSeekRepeatMs) >= 320L)) {
+                        if (isSeek) lastMediaSeekRepeatMs = now;
+                        webView.evaluateJavascript("if(window.onAndroidMediaKey) window.onAndroidMediaKey('" + mediaAction + "');", null);
+                    }
+                }
+                return true;
+            }
         }
         return super.dispatchKeyEvent(event);
     }
@@ -608,16 +808,6 @@ public class MainActivity extends Activity {
 
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             handleBackKey();
-            return true;
-        }
-
-        if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP) {
-            webView.evaluateJavascript("if(window.onAndroidChannelUp) window.onAndroidChannelUp();", null);
-            return true;
-        }
-
-        if (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) {
-            webView.evaluateJavascript("if(window.onAndroidChannelDown) window.onAndroidChannelDown();", null);
             return true;
         }
 
@@ -651,6 +841,8 @@ public class MainActivity extends Activity {
         if (webView != null) webView.onResume();
         if (exoPlayer != null && exoPlayerView != null && exoPlayerView.getVisibility() == View.VISIBLE) {
             exoPlayer.setPlayWhenReady(true);
+            timeshiftHandler.removeCallbacks(timeshiftTicker);
+            timeshiftHandler.postDelayed(timeshiftTicker, 1000);
         }
     }
 
@@ -661,6 +853,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode()) {
             return;
         }
+        timeshiftHandler.removeCallbacks(timeshiftTicker);
         if (exoPlayer != null && exoPlayer.isPlaying()) {
             exoPlayer.setPlayWhenReady(false);
         }
@@ -669,6 +862,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        timeshiftHandler.removeCallbacks(timeshiftTicker);
+        if (hlsTimeshiftProxy != null) {
+            hlsTimeshiftProxy.shutdown();
+            hlsTimeshiftProxy = null;
+        }
+        dvrExecutor.shutdownNow();
         if (exoPlayer != null) {
             exoPlayer.release();
             exoPlayer = null;

@@ -54,4 +54,19 @@ public class WebAppInterface {
     public void reloadRemoteApp() {
         activity.reloadRemoteApp();
     }
+
+    @JavascriptInterface
+    public void seekNativeRelativeMs(long deltaMs) {
+        activity.seekNativeRelativeMs(deltaMs);
+    }
+
+    @JavascriptInterface
+    public void toggleNativePlayPause() {
+        activity.toggleNativePlayPause();
+    }
+
+    @JavascriptInterface
+    public void seekNativeToLive() {
+        activity.seekNativeToLive();
+    }
 }

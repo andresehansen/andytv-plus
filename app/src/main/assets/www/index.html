@@ -493,10 +493,10 @@
     .overlay-middle {
       position: absolute;
       top: 76px;
-      bottom: 134px;
+      bottom: 188px;
       left: 32px;
       width: 260px;
-      max-height: calc(100vh - 220px);
+      max-height: calc(100vh - 270px);
       display: flex;
       flex-direction: column;
       pointer-events: auto;
@@ -519,7 +519,6 @@
       padding-right: 6px;
       scrollbar-width: thin;
       scrollbar-color: rgba(250, 204, 21, 0.5) transparent;
-      scroll-behavior: smooth;
     }
     .btn-bar-channel {
       width: 100%;
@@ -710,6 +709,66 @@
       animation: spin 0.8s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Barra de Timeshift / DVR integrada debajo del OSD inferior */
+    .dvr-controls-bar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 8px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      pointer-events: auto;
+      flex-wrap: wrap;
+    }
+    .btn-dvr {
+      background: rgba(30, 41, 59, 0.92);
+      color: #f8fafc;
+      border: 2px solid rgba(255, 255, 255, 0.22);
+      border-radius: 999px;
+      padding: 5px 13px;
+      font-size: 0.85rem;
+      font-weight: 800;
+      cursor: pointer;
+      outline: none;
+      transition: all 0.14s ease;
+    }
+    .btn-dvr:hover, .btn-dvr:focus {
+      background: #facc15;
+      color: #020617;
+      border-color: #ffffff;
+      transform: scale(1.06);
+      box-shadow: 0 0 18px rgba(250, 204, 21, 0.75);
+    }
+    .btn-dvr-live {
+      background: rgba(225, 29, 72, 0.9);
+      border-color: rgba(251, 113, 133, 0.75);
+      color: #ffffff;
+    }
+    .btn-dvr-live.is-behind {
+      background: rgba(217, 119, 6, 0.94);
+      border-color: #fcd34d;
+      color: #ffffff;
+    }
+    #dvr-toast-pill {
+      display: none;
+      position: absolute;
+      bottom: 96px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.94);
+      border: 2px solid #facc15;
+      color: #ffffff;
+      border-radius: 999px;
+      padding: 10px 22px;
+      font-size: 1.08rem;
+      font-weight: 800;
+      z-index: 130;
+      pointer-events: none;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8);
+      white-space: nowrap;
+    }
   </style>
 </head>
 <body>
@@ -776,6 +835,8 @@
         <span id="player-loader-text">Sintonizando...</span>
       </div>
 
+      <div id="dvr-toast-pill">⏪ -30s</div>
+
       <!-- Overlay superior e inferior -->
       <div class="player-overlay" id="player-overlay">
         <div class="overlay-top">
@@ -820,6 +881,13 @@
             <div class="osd-row-bottom">
               <span class="osd-program-next" id="osd-prog-next">A continuación: En vivo</span>
               <span id="osd-source-tag" style="color: #38bdf8; font-weight: 700;">Opción 1</span>
+            </div>
+            <div class="dvr-controls-bar" id="dvr-controls-bar">
+              <button class="btn-dvr" id="btn-dvr-back120" tabindex="0">⏮ -5m</button>
+              <button class="btn-dvr" id="btn-dvr-back30" tabindex="0">⏪ -30s</button>
+              <button class="btn-dvr" id="btn-dvr-playpause" tabindex="0">⏸ Pausa</button>
+              <button class="btn-dvr" id="btn-dvr-fwd30" tabindex="0">⏩ +30s</button>
+              <button class="btn-dvr btn-dvr-live" id="btn-dvr-live" tabindex="0">🔴 EN VIVO</button>
             </div>
           </div>
         </div>
@@ -924,24 +992,30 @@
       updateFavButtonState();
     }
 
-    // Centrado de la barra lateral vertical
+    // Centrado determinista de la barra lateral vertical (sin scrollIntoView que desplace otros contenedores)
     const channelBar = document.getElementById("channel-selector-bar");
-    function scrollSideButtonToCenter(btn, smooth = true) {
+    function scrollSideButtonToCenter(btn, smooth = false) {
+      if (!btn || !channelBar) return;
+      const targetTop = Math.max(0, btn.offsetTop - (channelBar.clientHeight / 2) + (btn.offsetHeight / 2));
+      try {
+        if (typeof channelBar.scrollTo === "function") {
+          channelBar.scrollTo({ top: targetTop, behavior: smooth ? "smooth" : "auto" });
+        } else {
+          channelBar.scrollTop = targetTop;
+        }
+      } catch (e) {
+        channelBar.scrollTop = targetTop;
+      }
+    }
+
+    function focusSideButton(btn, smooth = false) {
       if (!btn) return;
       try {
-        btn.scrollIntoView({
-          block: "center",
-          inline: "nearest",
-          behavior: smooth ? "smooth" : "auto"
-        });
+        btn.focus({ preventScroll: true });
       } catch (e) {
-        if (channelBar) {
-          const barRect = channelBar.getBoundingClientRect();
-          const btnRect = btn.getBoundingClientRect();
-          const offset = (btnRect.top - barRect.top) - (channelBar.clientHeight / 2) + (btn.clientHeight / 2);
-          channelBar.scrollTop += offset;
-        }
+        btn.focus();
       }
+      scrollSideButtonToCenter(btn, smooth);
     }
 
     /* ==========================================================================
@@ -1223,14 +1297,14 @@
         });
 
         btn.addEventListener("focus", () => {
-          scrollSideButtonToCenter(btn, true);
+          scrollSideButtonToCenter(btn, false);
         });
 
         channelBar.appendChild(btn);
       });
     }
 
-    function updateActiveButtonInBar() {
+    function updateActiveButtonInBar(syncFocus = false) {
       let activeBtn = null;
       MERGED_CHANNELS.forEach((ch, idx) => {
         const btn = document.getElementById(`btn-bar-${ch.id}`);
@@ -1241,8 +1315,11 @@
         }
       });
       if (activeBtn) {
-        scrollSideButtonToCenter(activeBtn, true);
-        requestAnimationFrame(() => scrollSideButtonToCenter(activeBtn, false));
+        if (syncFocus) {
+          focusSideButton(activeBtn, false);
+        } else {
+          scrollSideButtonToCenter(activeBtn, false);
+        }
       }
     }
 
@@ -1389,10 +1466,10 @@
       // RAMA A: APLICACIÓN ANDROID TV NATIVA
       if (isAndroidApp) {
         if (sourceType === "web_hls" || sourceType === "web_bridge") {
-          // Extraer .m3u8 Flussonic dinámico con headers en segundo plano nativo
           setNativeExoTransparent(true);
           video.style.display = "none";
           iframe.style.display = "none";
+          setPlaybackEngine("native");
           window.AndroidBridge.resolveAndPlayWebHls(normalizeEmbedUrl(source.url), source.referer || "", sourceType);
           return;
         } else if (sourceType === "telefe-token") {
@@ -1407,11 +1484,13 @@
                 setNativeExoTransparent(false);
                 iframe.style.display = "none";
                 video.style.display = "block";
+                setPlaybackEngine("hls");
                 startHlsStreamWeb(m3u8Url, true);
               } else {
                 setNativeExoTransparent(true);
                 video.style.display = "none";
                 iframe.style.display = "none";
+                setPlaybackEngine("native");
                 window.AndroidBridge.playNativeHlsWithHeaders(m3u8Url, JSON.stringify({ "Referer": "https://mitelefe.com/", "Origin": "https://mitelefe.com" }));
               }
             } else {
@@ -1424,36 +1503,40 @@
           setNativeExoTransparent(false);
           video.style.display = "none";
           iframe.style.display = "block";
-          iframe.src = `https://www.youtube.com/embed/${source.ytVideoId}?autoplay=1&controls=0`;
+          setPlaybackEngine("youtube");
+          iframe.src = buildYoutubeLiveEmbedUrl(source.ytVideoId);
+          iframe.onload = () => scheduleYoutubeSubscribe();
           hideLoading();
           clearTimeout(autoFallbackTimer);
           return;
         } else if (sourceType === "embed") {
-          // Reproductor web oficial embebido
           if (window.AndroidBridge.stopNativeHls) window.AndroidBridge.stopNativeHls();
           setNativeExoTransparent(false);
           video.style.display = "none";
           iframe.style.display = "block";
-          iframe.src = source.url;
+          const isYtEmbed = /youtube\.com\/embed\//i.test(String(source.url || ""));
+          setPlaybackEngine(isYtEmbed ? "youtube" : "embed");
+          iframe.src = isYtEmbed ? ensureYoutubeJsApiUrl(source.url) : source.url;
           iframe.onload = () => {
             hideLoading();
             clearTimeout(autoFallbackTimer);
+            if (isYtEmbed) scheduleYoutubeSubscribe();
           };
           iframe.onerror = () => switchChannelSourceAuto();
           return;
         } else if (source.preferNativeAndroid === false) {
-          // Fuente proxy explícita: reproducir por Hls.js usando Worker proxy en WebView
           if (window.AndroidBridge.stopNativeHls) window.AndroidBridge.stopNativeHls();
           setNativeExoTransparent(false);
           iframe.style.display = "none";
           video.style.display = "block";
+          setPlaybackEngine("hls");
           startHlsStreamWeb(source.url, true);
           return;
         } else {
-          // HLS directo para ExoPlayer (inyecta headers como Referer para América TV / El Trece / A24)
           setNativeExoTransparent(true);
           video.style.display = "none";
           iframe.style.display = "none";
+          setPlaybackEngine("native");
           window.AndroidBridge.playNativeHlsWithHeaders(source.url, JSON.stringify(source.headers || {}));
           return;
         }
@@ -1505,13 +1588,16 @@
       } else if (sourceType === "youtube-live") {
         video.style.display = "none";
         iframe.style.display = "block";
-        iframe.src = `https://www.youtube.com/embed/${source.ytVideoId}?autoplay=1&controls=0`;
+        setPlaybackEngine("youtube");
+        iframe.src = buildYoutubeLiveEmbedUrl(source.ytVideoId);
+        iframe.onload = () => scheduleYoutubeSubscribe();
         hideLoading();
         clearTimeout(autoFallbackTimer);
       } else {
         // HLS directo (en navegador/WebView, si requiere headers personalizados, activar proxy)
         iframe.style.display = "none";
         video.style.display = "block";
+        setPlaybackEngine("hls");
         const hasCustomHeaders = source.headers && Object.keys(source.headers).length > 0;
         const shouldUseProxy = Boolean(source.useProxy || hasCustomHeaders);
         startHlsStreamWeb(source.url, shouldUseProxy);
@@ -1519,9 +1605,10 @@
     }
 
     function startHlsStreamWeb(rawUrl, useProxy) {
+      setPlaybackEngine("hls");
       const finalUrl = useProxy ? getProxiedUrl(rawUrl) : rawUrl;
       if (Hls.isSupported()) {
-        hlsInstance = new Hls({ enableWorker: true, lowLatencyMode: true });
+        hlsInstance = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 180 });
         hlsInstance.loadSource(finalUrl);
         hlsInstance.attachMedia(video);
 
@@ -1552,7 +1639,344 @@
       }
     }
 
+    /* ==========================================================================
+       CONTROL UNIFICADO DE TIMESHIFT / DVR (EXOPLAYER PROXY, HLS WEB Y YOUTUBE LIVE)
+       ========================================================================== */
+    const dvrControlsBar = document.getElementById("dvr-controls-bar");
+    const btnDvrBack120 = document.getElementById("btn-dvr-back120");
+    const btnDvrBack30 = document.getElementById("btn-dvr-back30");
+    const btnDvrPlayPause = document.getElementById("btn-dvr-playpause");
+    const btnDvrFwd30 = document.getElementById("btn-dvr-fwd30");
+    const btnDvrLive = document.getElementById("btn-dvr-live");
+    const dvrToastPill = document.getElementById("dvr-toast-pill");
+
+    let activePlaybackEngine = "none"; // "native" | "hls" | "youtube" | "embed" | "none"
+    let dvrState = { paused: false, liveOffsetSec: 0, windowSec: 0, canSeek: true };
+    let ytDvrState = { currentTime: 0, duration: 0, playerState: 1 };
+    let dvrToastTimer = null;
+    let dvrWebPollTimer = null;
+    let ytSubTimers = [];
+
+    function ensureYoutubeJsApiUrl(rawUrl) {
+      let u = String(rawUrl || "");
+      if (!/enablejsapi=1/i.test(u)) u += (u.includes("?") ? "&" : "?") + "enablejsapi=1";
+      if (!/playsinline=1/i.test(u)) u += "&playsinline=1";
+      if ((location.protocol === "http:" || location.protocol === "https:") && !/origin=/i.test(u)) {
+        u += `&origin=${encodeURIComponent(location.origin)}`;
+      }
+      return u;
+    }
+
+    function buildYoutubeLiveEmbedUrl(videoId) {
+      return ensureYoutubeJsApiUrl(`https://www.youtube.com/embed/${videoId}?autoplay=1&controls=0`);
+    }
+
+    function sendYoutubeCommand(func, args) {
+      if (!iframe || !iframe.contentWindow) return;
+      try {
+        iframe.contentWindow.postMessage(JSON.stringify({
+          event: "command",
+          func: func,
+          args: args || []
+        }), "*");
+      } catch (e) {}
+    }
+
+    function clearYoutubeSubTimers() {
+      ytSubTimers.forEach(t => clearTimeout(t));
+      ytSubTimers = [];
+    }
+
+    function subscribeYoutubeApi() {
+      if (activePlaybackEngine !== "youtube" || !iframe || !iframe.contentWindow) return;
+      try {
+        iframe.contentWindow.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), "*");
+      } catch (e) {}
+    }
+
+    function scheduleYoutubeSubscribe() {
+      clearYoutubeSubTimers();
+      subscribeYoutubeApi();
+      [700, 1800, 3600].forEach((ms) => {
+        ytSubTimers.push(setTimeout(() => {
+          if (activePlaybackEngine === "youtube" && ytDvrState.duration <= 0) {
+            subscribeYoutubeApi();
+          }
+        }, ms));
+      });
+    }
+
+    window.addEventListener("message", (event) => {
+      if (activePlaybackEngine !== "youtube") return;
+      if (!event.origin || (!event.origin.includes("youtube.com") && !event.origin.includes("youtube-nocookie.com"))) return;
+      try {
+        const msg = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+        if (!msg || typeof msg !== "object") return;
+        const info = msg.info;
+        if (info && typeof info === "object") {
+          const hadDuration = ytDvrState.duration > 0;
+          if (typeof info.currentTime === "number" && Number.isFinite(info.currentTime)) {
+            ytDvrState.currentTime = info.currentTime;
+          }
+          if (typeof info.duration === "number" && Number.isFinite(info.duration) && info.duration > 0) {
+            ytDvrState.duration = info.duration;
+          }
+          if (typeof info.playerState === "number") {
+            ytDvrState.playerState = info.playerState;
+          }
+          if (!hadDuration && ytDvrState.duration > 0) {
+            console.log("[AndyTV DVR] YouTube DVR listo: ventana=" + Math.round(ytDvrState.duration) + "s");
+          }
+          const offsetSec = ytDvrState.duration > 0
+            ? Math.max(0, Math.round(ytDvrState.duration - ytDvrState.currentTime))
+            : 0;
+          updateDvrUi({
+            paused: ytDvrState.playerState === 2,
+            liveOffsetSec: offsetSec,
+            windowSec: Math.round(ytDvrState.duration || 0),
+            canSeek: true
+          });
+        }
+      } catch (e) {}
+    });
+
+    function formatOffsetLabel(sec) {
+      const s = Math.max(0, Math.round(Number(sec) || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      const pad = (n) => String(n).padStart(2, "0");
+      return h > 0 ? `-${h}:${pad(m)}:${pad(r)}` : `-${pad(m)}:${pad(r)}`;
+    }
+
+    function showDvrToast(text) {
+      if (!dvrToastPill) return;
+      dvrToastPill.textContent = text;
+      dvrToastPill.style.display = "block";
+      clearTimeout(dvrToastTimer);
+      dvrToastTimer = setTimeout(() => {
+        dvrToastPill.style.display = "none";
+      }, 2400);
+    }
+
+    function updateDvrUi(nextState) {
+      dvrState = Object.assign({}, dvrState, nextState || {});
+      const supportsDvr = activePlaybackEngine === "native" || activePlaybackEngine === "hls" || activePlaybackEngine === "youtube";
+      if (dvrControlsBar) {
+        dvrControlsBar.style.display = supportsDvr ? "flex" : "none";
+      }
+      if (btnDvrPlayPause) {
+        btnDvrPlayPause.textContent = dvrState.paused ? "▶ Reanudar" : "⏸ Pausa";
+      }
+      if (btnDvrLive) {
+        const liveThreshold = activePlaybackEngine === "youtube" ? 25 : 10;
+        const behind = Number(dvrState.liveOffsetSec || 0) >= liveThreshold || dvrState.paused;
+        btnDvrLive.classList.toggle("is-behind", behind);
+        btnDvrLive.textContent = behind
+          ? `↺ ${formatOffsetLabel(dvrState.liveOffsetSec)} · Ir al Vivo`
+          : "🔴 EN VIVO";
+      }
+    }
+
+    function getHlsWebTimeRange() {
+      if (!video) return null;
+      let start = 0;
+      let end = 0;
+      const hasSeekable = video.seekable && video.seekable.length > 0;
+      const hasBuffered = video.buffered && video.buffered.length > 0;
+      if (hasSeekable) {
+        start = video.seekable.start(0);
+        end = video.seekable.end(video.seekable.length - 1);
+      } else if (hasBuffered) {
+        start = video.buffered.start(0);
+        end = video.buffered.end(video.buffered.length - 1);
+      } else {
+        return null;
+      }
+      const liveSync = (hlsInstance && typeof hlsInstance.liveSyncPosition === "number" && Number.isFinite(hlsInstance.liveSyncPosition) && hlsInstance.liveSyncPosition > 0)
+        ? hlsInstance.liveSyncPosition
+        : null;
+      if (liveSync !== null && Math.abs(liveSync - video.currentTime) < 21600) {
+        end = Math.max(liveSync, hasBuffered ? video.buffered.end(video.buffered.length - 1) : liveSync);
+        if (end - start > 21600 && hasBuffered) {
+          start = video.buffered.start(0);
+        }
+      } else if (end - video.currentTime > 21600 && hasBuffered) {
+        start = video.buffered.start(0);
+        end = video.buffered.end(video.buffered.length - 1);
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+      return { start, end };
+    }
+
+    function setPlaybackEngine(engine) {
+      activePlaybackEngine = engine || "none";
+      ytDvrState = { currentTime: 0, duration: 0, playerState: 1 };
+      clearYoutubeSubTimers();
+      resetSeekAccel();
+      updateDvrUi({ paused: false, liveOffsetSec: 0, windowSec: 0, canSeek: true });
+      clearInterval(dvrWebPollTimer);
+      if (activePlaybackEngine === "hls") {
+        dvrWebPollTimer = setInterval(() => {
+          if (activePlaybackEngine !== "hls" || !video) return;
+          let liveOffsetSec = 0;
+          let windowSec = 0;
+          const range = getHlsWebTimeRange();
+          if (range) {
+            windowSec = Math.max(0, Math.round(range.end - range.start));
+            liveOffsetSec = Math.max(0, Math.round(range.end - video.currentTime));
+          }
+          updateDvrUi({
+            paused: video.paused,
+            liveOffsetSec: liveOffsetSec,
+            windowSec: windowSec,
+            canSeek: windowSec > 2
+          });
+        }, 1000);
+      }
+    }
+
+    function dvrSeekRelative(deltaSec) {
+      const sign = deltaSec < 0 ? "⏪" : "⏩";
+      const absLabel = Math.abs(deltaSec) >= 60 ? `${Math.round(Math.abs(deltaSec) / 60)}m` : `${Math.abs(deltaSec)}s`;
+      if (activePlaybackEngine === "native") {
+        if (window.AndroidBridge && typeof window.AndroidBridge.seekNativeRelativeMs === "function") {
+          window.AndroidBridge.seekNativeRelativeMs(deltaSec * 1000);
+          showDvrToast(`${sign} ${deltaSec < 0 ? "-" : "+"}${absLabel}`);
+        }
+        return;
+      }
+      if (activePlaybackEngine === "hls" && video) {
+        const range = getHlsWebTimeRange();
+        if (range && (range.end - range.start) > 2) {
+          const target = Math.max(range.start, Math.min(range.end - 1, video.currentTime + deltaSec));
+          video.currentTime = target;
+          const behind = Math.max(0, Math.round(range.end - target));
+          updateDvrUi({ liveOffsetSec: behind, windowSec: Math.round(range.end - range.start) });
+          showDvrToast(`${sign} ${deltaSec < 0 ? "-" : "+"}${absLabel} · ${behind >= 8 ? formatOffsetLabel(behind) : "EN VIVO"}`);
+        } else {
+          showDvrToast("Esta señal no admite retroceso");
+        }
+        return;
+      }
+      if (activePlaybackEngine === "youtube") {
+        if (ytDvrState.duration > 0) {
+          const target = Math.max(0, Math.min(ytDvrState.duration, ytDvrState.currentTime + deltaSec));
+          ytDvrState.currentTime = target;
+          sendYoutubeCommand("seekTo", [target, true]);
+          const behind = Math.max(0, Math.round(ytDvrState.duration - target));
+          updateDvrUi({ liveOffsetSec: behind });
+          showDvrToast(`${sign} ${deltaSec < 0 ? "-" : "+"}${absLabel} · ${behind >= 8 ? formatOffsetLabel(behind) : "EN VIVO"}`);
+        } else {
+          showDvrToast("Conectando DVR de YouTube...");
+          scheduleYoutubeSubscribe();
+        }
+      }
+    }
+
+    function dvrTogglePlayPause() {
+      if (activePlaybackEngine === "native") {
+        if (window.AndroidBridge && typeof window.AndroidBridge.toggleNativePlayPause === "function") {
+          window.AndroidBridge.toggleNativePlayPause();
+          showDvrToast(dvrState.paused ? "▶ Reanudando..." : "⏸ En pausa");
+        }
+        return;
+      }
+      if (activePlaybackEngine === "hls" && video) {
+        if (video.paused) {
+          video.play().catch(() => {});
+          updateDvrUi({ paused: false });
+          showDvrToast("▶ Reanudado");
+        } else {
+          video.pause();
+          updateDvrUi({ paused: true });
+          showDvrToast("⏸ En pausa");
+        }
+        return;
+      }
+      if (activePlaybackEngine === "youtube") {
+        const willPause = !dvrState.paused;
+        sendYoutubeCommand(willPause ? "pauseVideo" : "playVideo");
+        updateDvrUi({ paused: willPause });
+        showDvrToast(willPause ? "⏸ En pausa" : "▶ Reanudado");
+      }
+    }
+
+    function dvrSeekToLive() {
+      if (activePlaybackEngine === "native") {
+        if (window.AndroidBridge && typeof window.AndroidBridge.seekNativeToLive === "function") {
+          window.AndroidBridge.seekNativeToLive();
+          showDvrToast("🔴 Volviendo al Vivo");
+        }
+        return;
+      }
+      if (activePlaybackEngine === "hls" && video) {
+        const range = getHlsWebTimeRange();
+        if (range) {
+          video.currentTime = Math.max(range.start, range.end - 1.5);
+        }
+        video.play().catch(() => {});
+        updateDvrUi({ paused: false, liveOffsetSec: 0 });
+        showDvrToast("🔴 EN VIVO");
+        return;
+      }
+      if (activePlaybackEngine === "youtube") {
+        if (ytDvrState.duration > 0) {
+          sendYoutubeCommand("seekTo", [ytDvrState.duration, true]);
+        }
+        sendYoutubeCommand("playVideo");
+        updateDvrUi({ paused: false, liveOffsetSec: 0 });
+        showDvrToast("🔴 EN VIVO");
+      }
+    }
+
+    let dvrSeekStreak = 0;
+    let dvrSeekDir = 0;
+    let dvrLastSeekTs = 0;
+
+    function resetSeekAccel() {
+      dvrSeekStreak = 0;
+      dvrSeekDir = 0;
+      dvrLastSeekTs = 0;
+    }
+
+    function dvrAcceleratedSeek(direction) {
+      const dir = direction < 0 ? -1 : 1;
+      const now = Date.now();
+      if (dir === dvrSeekDir && (now - dvrLastSeekTs) <= 1800) {
+        dvrSeekStreak++;
+      } else {
+        dvrSeekStreak = 1;
+        dvrSeekDir = dir;
+      }
+      dvrLastSeekTs = now;
+      let stepSec = 30;
+      if (dvrSeekStreak >= 7) stepSec = 600;
+      else if (dvrSeekStreak >= 5) stepSec = 300;
+      else if (dvrSeekStreak >= 3) stepSec = 120;
+      dvrSeekRelative(dir * stepSec);
+    }
+
+    if (btnDvrBack120) btnDvrBack120.addEventListener("click", () => { resetOverlayTimer(); resetSeekAccel(); dvrSeekRelative(-300); });
+    if (btnDvrBack30) btnDvrBack30.addEventListener("click", () => { resetOverlayTimer(); resetSeekAccel(); dvrSeekRelative(-30); });
+    if (btnDvrPlayPause) btnDvrPlayPause.addEventListener("click", () => { resetOverlayTimer(); resetSeekAccel(); dvrTogglePlayPause(); });
+    if (btnDvrFwd30) btnDvrFwd30.addEventListener("click", () => { resetOverlayTimer(); resetSeekAccel(); dvrSeekRelative(30); });
+    if (btnDvrLive) btnDvrLive.addEventListener("click", () => { resetOverlayTimer(); resetSeekAccel(); dvrSeekToLive(); });
+
     // Callbacks globales desde AndroidBridge
+    window.onNativeTimeshiftState = function(state) {
+      if (activePlaybackEngine !== "native") return;
+      updateDvrUi(state);
+    };
+    window.onAndroidMediaKey = function(action) {
+      if (!viewPlayer || viewPlayer.style.display !== "flex") return;
+      if (action === "play_pause") { resetSeekAccel(); dvrTogglePlayPause(); }
+      else if (action === "pause" && !dvrState.paused) { resetSeekAccel(); dvrTogglePlayPause(); }
+      else if (action === "play" && dvrState.paused) { resetSeekAccel(); dvrTogglePlayPause(); }
+      else if (action === "rewind") dvrAcceleratedSeek(-1);
+      else if (action === "forward") dvrAcceleratedSeek(1);
+      else if (action === "live") { resetSeekAccel(); dvrSeekToLive(); }
+    };
     window.onNativeVideoPlaying = function() {
       hideLoading();
       clearTimeout(autoFallbackTimer);
@@ -1616,6 +2040,7 @@
     btnSwitchSource.addEventListener("click", switchChannelSourceManual);
     btnPlayerBack.addEventListener("click", () => {
       currentPlayGen++;
+      setPlaybackEngine("none");
       clearTimeout(autoFallbackTimer);
       clearTimeout(zapDebounceTimer);
       if (hlsInstance) {
@@ -1754,16 +2179,20 @@
       numericTimer = setTimeout(commitNumericChannel, waitMs);
     }
 
+    let lastZapTs = 0;
     function changeChannelRelative(delta) {
+      if (!viewPlayer || viewPlayer.style.display !== "flex") return;
       if (!MERGED_CHANNELS || MERGED_CHANNELS.length === 0) return;
+      const now = Date.now();
+      if (now - lastZapTs < 70) return;
+      lastZapTs = now;
       currentIndex = (currentIndex + delta + MERGED_CHANNELS.length) % MERGED_CHANNELS.length;
       const channel = MERGED_CHANNELS[currentIndex];
-      // Actualizar OSD al instante y esperar 220ms antes de iniciar el stream (evita saturar al zapear rápido)
       document.getElementById("player-current-channel-title").textContent = `${channel.number}. ${channel.name}`;
       document.getElementById("osd-channel-num").textContent = channel.number;
       document.getElementById("osd-channel-name").textContent = channel.name;
       updatePlayerEpgOsd(channel);
-      updateActiveButtonInBar();
+      updateActiveButtonInBar(true);
       updateFavButtonState();
       resetOverlayTimer();
       clearTimeout(zapDebounceTimer);
@@ -1828,16 +2257,20 @@
         return;
       }
 
-      // Teclas físicas CH+ / CH- / PageUp / PageDown (funcionan siempre en el reproductor)
+      // Teclas físicas CH+ / CH- / PageUp / PageDown (bloquear Home/End para evitar saltos de extremo a extremo)
       if (isPlayerOpen) {
-        if (e.keyCode === 166 || e.key === "ChannelUp" || e.key === "PageUp" || e.keyCode === 33) {
+        if (e.keyCode === 166 || e.keyCode === 427 || e.key === "ChannelUp" || e.key === "PageUp" || e.keyCode === 33) {
           e.preventDefault();
           changeChannelRelative(1);
           return;
         }
-        if (e.keyCode === 167 || e.key === "ChannelDown" || e.key === "PageDown" || e.keyCode === 34) {
+        if (e.keyCode === 167 || e.keyCode === 428 || e.key === "ChannelDown" || e.key === "PageDown" || e.keyCode === 34) {
           e.preventDefault();
           changeChannelRelative(-1);
+          return;
+        }
+        if (e.key === "Home" || e.key === "End" || e.keyCode === 35 || e.keyCode === 36) {
+          e.preventDefault();
           return;
         }
       }
@@ -1889,16 +2322,26 @@
         }
       }
 
-      // En el reproductor: navegación por control remoto y guía lateral
+      // En el reproductor: navegación por control remoto, barra DVR y guía lateral
       if (isPlayerOpen) {
+        // Teclas multimedia físicas del control remoto (▶ / ⏸ / ⏮ / ⏭ / ⏪ / ⏩ / ● REC / ⏹)
+        if (e.key === "MediaPlayPause") { e.preventDefault(); resetSeekAccel(); dvrTogglePlayPause(); return; }
+        if (e.key === "MediaRewind" || e.key === "MediaTrackPrevious") { e.preventDefault(); dvrAcceleratedSeek(-1); return; }
+        if (e.key === "MediaFastForward" || e.key === "MediaTrackNext") { e.preventDefault(); dvrAcceleratedSeek(1); return; }
+        if (e.key === "MediaRecord" || e.key === "MediaStop" || e.keyCode === 130) { e.preventDefault(); resetSeekAccel(); dvrSeekToLive(); return; }
+
         const topBtns = [btnPlayerBack, btnSwitchSource, btnPlayerFav]
           .filter(b => b && b.style.display !== "none");
+        const dvrBtns = (dvrControlsBar && dvrControlsBar.style.display !== "none")
+          ? [btnDvrBack120, btnDvrBack30, btnDvrPlayPause, btnDvrFwd30, btnDvrLive].filter(Boolean)
+          : [];
         const sideBtns = Array.from(channelBar.querySelectorAll(".btn-bar-channel"));
         const active = document.activeElement;
         const tIdx = topBtns.indexOf(active);
+        const dIdx = dvrBtns.indexOf(active);
         const sIdx = sideBtns.indexOf(active);
 
-        // Caso 1: Overlay OCULTO (pantalla completa)
+        // Caso 1: Overlay OCULTO (pantalla completa) — ◄ / ► abren el menú normalmente sin rebobinar
         if (playerOverlay.classList.contains("hidden")) {
           if (e.key === "ArrowUp" || e.key === "ArrowLeft" || e.keyCode === 37) {
             e.preventDefault();
@@ -1917,10 +2360,7 @@
             e.preventDefault();
             resetOverlayTimer();
             const activeBarBtn = sideBtns[currentIndex] || sideBtns[0];
-            if (activeBarBtn) {
-              activeBarBtn.focus();
-              scrollSideButtonToCenter(activeBarBtn, true);
-            }
+            if (activeBarBtn) focusSideButton(activeBarBtn, false);
             return;
           }
         }
@@ -1935,36 +2375,35 @@
                 topBtns[(tIdx + 1) % topBtns.length].focus();
               } else if (e.key === "ArrowLeft") {
                 if (tIdx - 1 >= 0) topBtns[tIdx - 1].focus();
-                else if (sideBtns.length > 0) {
-                  const activeBarBtn = sideBtns[currentIndex] || sideBtns[0];
-                  activeBarBtn.focus();
-                  scrollSideButtonToCenter(activeBarBtn, true);
-                }
-              } else if (e.key === "ArrowDown" && sideBtns.length > 0) {
-                const activeBarBtn = sideBtns[currentIndex] || sideBtns[0];
-                activeBarBtn.focus();
-                scrollSideButtonToCenter(activeBarBtn, true);
+                else if (sideBtns.length > 0) focusSideButton(sideBtns[currentIndex] || sideBtns[0], false);
+              } else if (e.key === "ArrowDown") {
+                if (sideBtns.length > 0) focusSideButton(sideBtns[currentIndex] || sideBtns[0], false);
+                else if (dvrBtns.length > 0) btnDvrPlayPause.focus();
+              }
+            } else if (dIdx >= 0) {
+              if (e.key === "ArrowRight") {
+                dvrBtns[(dIdx + 1) % dvrBtns.length].focus();
+              } else if (e.key === "ArrowLeft") {
+                dvrBtns[(dIdx - 1 + dvrBtns.length) % dvrBtns.length].focus();
+              } else if (e.key === "ArrowUp") {
+                if (sideBtns.length > 0) focusSideButton(sideBtns[currentIndex] || sideBtns[0], false);
+                else if (topBtns.length > 0) topBtns[0].focus();
               }
             } else if (sIdx >= 0) {
               if (e.key === "ArrowDown") {
-                if (sIdx + 1 < sideBtns.length) {
-                  sideBtns[sIdx + 1].focus();
-                  scrollSideButtonToCenter(sideBtns[sIdx + 1], true);
-                }
+                if (sIdx + 1 < sideBtns.length) focusSideButton(sideBtns[sIdx + 1], false);
+                else if (dvrBtns.length > 0) btnDvrPlayPause.focus();
               } else if (e.key === "ArrowUp") {
-                if (sIdx - 1 >= 0) {
-                  sideBtns[sIdx - 1].focus();
-                  scrollSideButtonToCenter(sideBtns[sIdx - 1], true);
-                } else if (topBtns.length > 0) {
-                  topBtns[0].focus();
-                }
-              } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                if (sIdx - 1 >= 0) focusSideButton(sideBtns[sIdx - 1], false);
+                else if (topBtns.length > 0) topBtns[0].focus();
+              } else if (e.key === "ArrowRight") {
+                if (dvrBtns.length > 0) btnDvrPlayPause.focus();
+                else if (topBtns.length > 0) topBtns[0].focus();
+              } else if (e.key === "ArrowLeft") {
                 if (topBtns.length > 0) topBtns[0].focus();
               }
             } else if (sideBtns.length > 0) {
-              const activeBarBtn = sideBtns[currentIndex] || sideBtns[0];
-              activeBarBtn.focus();
-              scrollSideButtonToCenter(activeBarBtn, true);
+              focusSideButton(sideBtns[currentIndex] || sideBtns[0], false);
             }
           }
         }
