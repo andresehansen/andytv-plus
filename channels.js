@@ -147,14 +147,9 @@ window.DEFAULT_CHANNELS = [
         "ytLivePageUrl": "https://www.youtube.com/@elnueve/live"
       },
       {
-        "label": "El Nueve Live Dinámico (YouTube Oficial)",
+        "label": "El Nueve Dinámico Oficial (@elnueve)",
         "type": "embed",
-        "url": "https://www.youtube.com/embed/live_stream?channel=UCAF5Oz8F55d_3SyH0jO3jeg&autoplay=1"
-      },
-      {
-        "label": "El Nueve VIVO Dinámico (YouTube)",
-        "type": "embed",
-        "url": "https://www.youtube.com/embed/live_stream?channel=UC6Qf8b2jcHHilkcr2wpQ9jA&autoplay=1"
+        "url": "https://www.youtube.com/embed/live_stream?channel=UCUT4NmGqjrVpKf2JyiS_bbA&autoplay=1"
       }
     ],
     "pinSources": true,
